@@ -1,0 +1,106 @@
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ReviewPilot AI — Tailored Linen design system. All HSL. */
+
+@layer base {
+  :root {
+    --background: 36 22% 96%;            /* #F7F5F2 linen */
+    --foreground: 224 26% 15%;           /* #1E2330 suit */
+
+    --card: 0 0% 100%;
+    --card-foreground: 224 26% 15%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 26% 15%;
+
+    --primary: 224 26% 15%;              /* suit */
+    --primary-foreground: 36 22% 96%;
+
+    --secondary: 36 18% 92%;
+    --secondary-foreground: 224 26% 15%;
+
+    --muted: 36 15% 90%;
+    --muted-foreground: 224 10% 40%;
+
+    --accent: 232 35% 63%;               /* #7C83C3 bloom */
+    --accent-foreground: 0 0% 100%;
+
+    --teal: 180 22% 40%;                 /* #4F7B7B teal-matte */
+    --teal-foreground: 0 0% 100%;
+
+    --bloom: 232 35% 63%;
+    --bloom-soft: 232 35% 95%;
+
+    --gold: 38 70% 55%;
+
+    --destructive: 0 65% 48%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 158 50% 38%;
+    --warning: 32 85% 50%;
+    --info: 210 70% 50%;
+
+    --border: 224 15% 90%;
+    --input: 224 15% 88%;
+    --ring: 232 35% 63%;
+
+    --radius: 0.875rem;
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 224 18% 25%;
+    --sidebar-primary: 224 26% 15%;
+    --sidebar-primary-foreground: 36 22% 96%;
+    --sidebar-accent: 36 22% 96%;
+    --sidebar-accent-foreground: 224 26% 15%;
+    --sidebar-border: 224 15% 92%;
+    --sidebar-ring: 232 35% 63%;
+
+    --shadow-soft: 0 8px 30px -12px hsl(224 26% 15% / 0.08);
+    --shadow-glow: 0 24px 60px -20px hsl(232 35% 63% / 0.25);
+    --gradient-bloom: linear-gradient(135deg, hsl(232 35% 63%), hsl(180 22% 40%));
+    --gradient-soft: linear-gradient(180deg, hsl(36 22% 98%), hsl(36 22% 94%));
+  }
+
+  .dark {
+    --background: 224 30% 8%;
+    --foreground: 36 22% 96%;
+    --card: 224 26% 12%;
+    --card-foreground: 36 22% 96%;
+    --popover: 224 26% 12%;
+    --popover-foreground: 36 22% 96%;
+    --primary: 36 22% 96%;
+    --primary-foreground: 224 26% 15%;
+    --secondary: 224 20% 18%;
+    --secondary-foreground: 36 22% 96%;
+    --muted: 224 20% 18%;
+    --muted-foreground: 224 10% 65%;
+    --accent: 232 35% 63%;
+    --accent-foreground: 0 0% 100%;
+    --border: 224 20% 20%;
+    --input: 224 20% 20%;
+    --ring: 232 35% 63%;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { font-family: 'Inter', system-ui, sans-serif; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+  .font-serif { font-family: 'Cormorant Garamond', Georgia, serif; }
+}
+
+@layer components {
+  .editorial-h1 { @apply font-serif text-5xl md:text-7xl leading-[1.05] tracking-tight; }
+  .editorial-h2 { @apply font-serif text-4xl md:text-5xl leading-tight tracking-tight; }
+  .editorial-h3 { @apply font-serif text-2xl md:text-3xl leading-tight; }
+  .eyebrow { @apply inline-block text-[11px] font-semibold tracking-[0.18em] uppercase text-muted-foreground; }
+  .card-soft { @apply bg-card border border-border/70 rounded-2xl; box-shadow: var(--shadow-soft); }
+  .surface-linen { background: var(--gradient-soft); }
+}
