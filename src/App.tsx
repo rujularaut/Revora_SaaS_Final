@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
+import { HashRouter, Route, Routes, Navigate } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -24,7 +24,6 @@ import Overview from "@/pages/owner/Overview";
 import Reviews from "@/pages/owner/Reviews";
 import Locations from "@/pages/owner/Locations";
 import AIReplies from "@/pages/owner/AIReplies";
-import AutoRules from "@/pages/owner/AutoRules";
 import Alerts from "@/pages/owner/Alerts";
 import GoogleProfile from "@/pages/owner/GoogleProfile";
 import WhatsAppSettings from "@/pages/owner/WhatsAppSettings";
@@ -51,7 +50,7 @@ const App = () => (
       <Toaster />
       <Sonner />
       <AuthProvider>
-        <BrowserRouter>
+        <HashRouter>
           <Routes>
             <Route element={<MarketingLayout />}>
               <Route path="/" element={<Home />} />
@@ -72,7 +71,6 @@ const App = () => (
               <Route path="reviews" element={<Reviews />} />
               <Route path="locations" element={<Locations />} />
               <Route path="ai-replies" element={<AIReplies />} />
-              <Route path="auto-rules" element={<AutoRules />} />
               <Route path="alerts" element={<Alerts />} />
               <Route path="google" element={<GoogleProfile />} />
               <Route path="whatsapp" element={<WhatsAppSettings />} />
@@ -104,7 +102,7 @@ const App = () => (
             <Route path="/index" element={<Navigate to="/" replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
-        </BrowserRouter>
+        </HashRouter>
       </AuthProvider>
     </TooltipProvider>
   </QueryClientProvider>
