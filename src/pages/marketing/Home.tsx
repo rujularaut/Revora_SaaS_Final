@@ -4,7 +4,7 @@ import { ArrowRight, Sparkles, MessageSquare, ShieldCheck, Star, CheckCircle2 } 
 const steps = [
   { n: "01", t: "Connect", d: "Link your Google Business Profile in seconds via secure OAuth." },
   { n: "02", t: "Locations", d: "Pick one or many locations. Multi-brand, multi-city, no limits." },
-  { n: "03", t: "Tone & Templates", d: "Choose a brand voice — warm, formal, premium — and craft templates." },
+  { n: "03", t: "Tone", d: "Choose a brand voice — warm, formal, premium." },
   { n: "04", t: "WhatsApp Alerts", d: "New review? You get a message with the AI draft, ready to approve." },
   { n: "05", t: "YES / EDIT / SKIP", d: "One tap to approve, refine, or skip. From your phone." },
   { n: "06", t: "Auto-Posted", d: "Approved replies post directly to Google. You stay in control." },
@@ -23,7 +23,7 @@ export default function Home() {
             Reply to Google Reviews <span className="italic">Faster</span> with refined AI
           </h1>
           <p className="mt-7 max-w-2xl mx-auto text-lg leading-relaxed text-muted-foreground">
-            ReviewPilot AI helps restaurants, salons, clinics, gyms, and local businesses generate smart review replies, get WhatsApp approval, and post responses automatically.
+            Revora AI helps restaurants, salons, clinics, gyms, and local businesses generate smart review replies, get WhatsApp approval, and post responses automatically.
           </p>
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link to="/signup" className="inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground px-7 py-3.5 font-medium hover:opacity-90 transition shadow-soft">

@@ -5,7 +5,7 @@ import { adminPayments } from "@/lib/mock-data";
 export default function AdminPayments() {
   return (
     <>
-      <PageHeader title="Payments" subtitle="All transactions across Razorpay and Stripe." />
+      <PageHeader title="Payments" subtitle="All transactions across Razorpay." />
       <div className="grid sm:grid-cols-4 gap-4 mb-6">
         <Stat l="Total revenue" v="₹14.6L" />
         <Stat l="MRR" v="₹5.99L" />

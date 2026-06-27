@@ -16,7 +16,7 @@ export default function MarketingNav() {
       <div className="container flex h-16 items-center justify-between">
         <Link to="/" className="flex items-center gap-2">
           <span className="size-2.5 rounded-full bg-bloom" />
-          <span className="text-lg font-semibold tracking-tight">ReviewPilot</span>
+          <span className="text-lg font-semibold tracking-tight">Revora</span>
           <span className="hidden sm:inline text-xs text-muted-foreground italic font-serif">AI</span>
         </Link>
         <div className="hidden md:flex items-center gap-8 text-sm font-medium text-foreground/70">

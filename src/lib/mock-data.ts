@@ -50,29 +50,18 @@ export const mockLocations: Location[] = [
   { id: "l4", name: "Forge Gym — Delhi", address: "GK-1 M Block", city: "Delhi", country: "India", rating: 4.1, totalReviews: 142, pendingReplies: 5, negativeReviews: 9, autoReplyMode: "Balanced", whatsapp: "+91 98xxx 99001", status: "Sync Failed" },
 ];
 
-export const mockTemplates = [
-  { id: "t1", name: "Five-star Thanks", category: "5-star happy customer", tone: "Warm", uses: 248, active: true },
-  { id: "t2", name: "Polite Acknowledge", category: "4-star positive review", tone: "Professional", uses: 121, active: true },
-  { id: "t3", name: "Neutral Response", category: "Neutral review", tone: "Friendly", uses: 84, active: true },
-  { id: "t4", name: "Sincere Apology", category: "1–2 star complaint", tone: "Apologetic", uses: 62, active: true },
-  { id: "t5", name: "Service Delay Sorry", category: "Delayed service complaint", tone: "Apologetic", uses: 33, active: true },
-  { id: "t6", name: "Staff Behavior Reply", category: "Staff behavior complaint", tone: "Formal", uses: 18, active: false },
-  { id: "t7", name: "Food Quality Reply", category: "Food quality complaint", tone: "Apologetic", uses: 27, active: true },
-  { id: "t8", name: "No-text Rating Thanks", category: "No-text rating-only review", tone: "Casual", uses: 156, active: true },
-];
 
 export const mockOffers = [
   { code: "WELCOME50", discount: "50% off first month", validTill: "Dec 31", plan: "Any" },
-  { code: "FIRSTMONTH99", discount: "₹99 first month", validTill: "Dec 31", plan: "Starter" },
+  { code: "FIRSTMONTH99", discount: "₹99 first month", validTill: "Dec 31", plan: "Any" },
   { code: "DIWALI30", discount: "30% off annual", validTill: "Nov 15", plan: "Growth" },
   { code: "SALON20", discount: "20% off", validTill: "Mar 30", plan: "Any" },
   { code: "CLINICSTART", discount: "₹500 off", validTill: "Jun 30", plan: "Pro" },
 ];
 
 export const mockPlans = [
-  { name: "Starter", priceINR: 499, priceUSD: 9, locations: 1, reviewsPerMonth: 50, features: ["Basic templates", "Manual approval", "Email support"], highlight: false },
   { name: "Growth", priceINR: 999, priceUSD: 19, locations: 3, reviewsPerMonth: 200, features: ["Negative alerts", "Auto-reply rules", "Monthly reports", "WhatsApp approvals"], highlight: true },
-  { name: "Pro", priceINR: 1999, priceUSD: 39, locations: 10, reviewsPerMonth: 500, features: ["Advanced analytics", "Custom templates", "Team access", "Priority support"], highlight: false },
+  { name: "Pro", priceINR: 1999, priceUSD: 39, locations: 10, reviewsPerMonth: 500, features: ["Advanced analytics", "Team access", "Priority support"], highlight: false },
 ];
 
 export const reviewsTrend = [
@@ -96,27 +85,23 @@ export const ratingDistribution = [
 export const adminUsers = [
   { id: "u1", name: "Aarav Mehta", email: "aarav@glowsalon.in", phone: "+91 98xxx 12345", country: "India", signup: "Mar 12, 2025", plan: "Growth", payment: "Paid", connected: true, locations: 2, lastActive: "2h ago", status: "Active" },
   { id: "u2", name: "Sara Iyer", email: "sara@bloomcafe.com", phone: "+91 98xxx 22221", country: "India", signup: "Feb 28, 2025", plan: "Pro", payment: "Paid", connected: true, locations: 5, lastActive: "20m ago", status: "Active" },
-  { id: "u3", name: "Devansh Kapoor", email: "dev@vitalclinic.in", phone: "+91 98xxx 33312", country: "India", signup: "Apr 03, 2025", plan: "Starter", payment: "Trial", connected: false, locations: 0, lastActive: "1d ago", status: "Trial" },
   { id: "u4", name: "Helen Park", email: "helen@parkhotels.co", phone: "+1 415-555-0188", country: "USA", signup: "Jan 18, 2025", plan: "Pro", payment: "Paid", connected: true, locations: 8, lastActive: "5h ago", status: "Active" },
   { id: "u5", name: "Rahul Shah", email: "rahul@forgegym.in", phone: "+91 98xxx 99001", country: "India", signup: "Apr 15, 2025", plan: "Growth", payment: "Failed", connected: true, locations: 1, lastActive: "3d ago", status: "Suspended" },
-  { id: "u6", name: "Priya Menon", email: "priya@menonstores.com", phone: "+91 98xxx 88112", country: "India", signup: "Mar 22, 2025", plan: "Starter", payment: "Cancelled", connected: false, locations: 0, lastActive: "12d ago", status: "Cancelled" },
 ];
 
 export const adminPayments = [
   { id: "p1", customer: "Aarav Mehta", business: "Glow Salon", plan: "Growth", amount: 999, currency: "INR", provider: "Razorpay", status: "Paid", offer: "WELCOME50", date: "Apr 24, 2025", next: "May 24, 2025" },
   { id: "p2", customer: "Sara Iyer", business: "Bloom Café", plan: "Pro", amount: 1999, currency: "INR", provider: "Razorpay", status: "Paid", offer: "—", date: "Apr 20, 2025", next: "May 20, 2025" },
-  { id: "p3", customer: "Helen Park", business: "Park Hotels", plan: "Pro", amount: 39, currency: "USD", provider: "Stripe", status: "Paid", offer: "—", date: "Apr 18, 2025", next: "May 18, 2025" },
   { id: "p4", customer: "Rahul Shah", business: "Forge Gym", plan: "Growth", amount: 999, currency: "INR", provider: "Razorpay", status: "Failed", offer: "—", date: "Apr 22, 2025", next: "—" },
-  { id: "p5", customer: "Devansh Kapoor", business: "Vital Clinic", plan: "Starter", amount: 499, currency: "INR", provider: "Razorpay", status: "Refunded", offer: "FIRSTMONTH99", date: "Apr 02, 2025", next: "—" },
 ];
 
 export const revenueTrend = [
-  { month: "Nov", razorpay: 184000, stripe: 92000 },
-  { month: "Dec", razorpay: 212000, stripe: 108000 },
-  { month: "Jan", razorpay: 248000, stripe: 124000 },
-  { month: "Feb", razorpay: 286000, stripe: 142000 },
-  { month: "Mar", razorpay: 332000, stripe: 168000 },
-  { month: "Apr", razorpay: 401000, stripe: 198000 },
+  { month: "Nov", razorpay: 184000 },
+  { month: "Dec", razorpay: 212000},
+  { month: "Jan", razorpay: 248000},
+  { month: "Feb", razorpay: 286000},
+  { month: "Mar", razorpay: 332000},
+  { month: "Apr", razorpay: 401000},
 ];
 
 export const userGrowth = [
@@ -125,7 +110,6 @@ export const userGrowth = [
 ];
 
 export const planDistribution = [
-  { name: "Starter", value: 218 },
   { name: "Growth", value: 248 },
   { name: "Pro", value: 96 },
 ];

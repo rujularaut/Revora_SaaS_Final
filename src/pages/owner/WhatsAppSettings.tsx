@@ -4,15 +4,14 @@ import { MessageCircle, Send } from "lucide-react";
 export default function WhatsAppSettings() {
   return (
     <>
-      <PageHeader title="WhatsApp / SMS Settings" subtitle="Configure how approval messages reach you." />
+      <PageHeader title="WhatsApp Settings" subtitle="Configure how approval messages reach you." />
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="card-soft p-6 space-y-5">
           <Field label="Primary approval phone (WhatsApp)" defaultValue="+91 98xxx 12345" />
-          <Field label="Backup phone (SMS)" defaultValue="+91 98xxx 99999" />
           <div>
             <label className="text-sm font-medium">Preferred channel</label>
             <div className="mt-2 flex gap-2">
-              {["WhatsApp", "SMS", "Both"].map(c => (
+              {["WhatsApp"].map(c => (
                 <button key={c} className={`rounded-full px-4 py-2 text-sm ${c === "WhatsApp" ? "bg-primary text-primary-foreground" : "border border-border"}`}>{c}</button>
               ))}
             </div>
@@ -28,7 +27,7 @@ export default function WhatsAppSettings() {
         <div className="card-soft p-6">
           <div className="text-xs font-bold uppercase tracking-wider text-bloom mb-3 flex items-center gap-1.5"><MessageCircle className="size-4" /> WhatsApp preview</div>
           <div className="rounded-2xl bg-[hsl(140,30%,95%)] dark:bg-secondary p-4 max-w-sm ml-auto text-sm space-y-1">
-            <div className="font-semibold">ReviewPilot AI</div>
+            <div className="font-semibold">Revora AI</div>
             <p>🌟 New 5★ review at Glow Salon — Pune from Eleanor Vance</p>
             <p className="italic">"The attention to detail was exceptional…"</p>
             <p className="pt-2 border-t border-foreground/10">Suggested reply:</p>

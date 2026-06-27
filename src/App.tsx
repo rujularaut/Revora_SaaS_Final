@@ -24,7 +24,6 @@ import Overview from "@/pages/owner/Overview";
 import Reviews from "@/pages/owner/Reviews";
 import Locations from "@/pages/owner/Locations";
 import AIReplies from "@/pages/owner/AIReplies";
-import Templates from "@/pages/owner/Templates";
 import AutoRules from "@/pages/owner/AutoRules";
 import Alerts from "@/pages/owner/Alerts";
 import GoogleProfile from "@/pages/owner/GoogleProfile";
@@ -73,7 +72,6 @@ const App = () => (
               <Route path="reviews" element={<Reviews />} />
               <Route path="locations" element={<Locations />} />
               <Route path="ai-replies" element={<AIReplies />} />
-              <Route path="templates" element={<Templates />} />
               <Route path="auto-rules" element={<AutoRules />} />
               <Route path="alerts" element={<Alerts />} />
               <Route path="google" element={<GoogleProfile />} />

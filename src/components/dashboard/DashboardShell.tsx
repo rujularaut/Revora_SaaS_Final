@@ -20,7 +20,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
         <div className="p-5 border-b border-sidebar-border flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <span className="size-2.5 rounded-full bg-bloom" />
-            <span className="font-semibold text-sidebar-foreground">ReviewPilot</span>
+            <span className="font-semibold text-sidebar-foreground">Revora</span>
             <span className="text-xs italic font-serif text-muted-foreground">{brandSuffix}</span>
           </Link>
           <button className="lg:hidden p-1" onClick={() => setOpen(false)}><X className="size-4" /></button>

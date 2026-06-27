@@ -1,12 +1,12 @@
 const steps = [
   { t: "Sign up", d: "Create your owner account in 30 seconds." },
-  { t: "Choose a plan", d: "Starter, Growth or Pro. Cancel anytime." },
-  { t: "Pay securely", d: "Razorpay for India, Stripe for international customers." },
+  { t: "Choose a plan", d: " Growth or Pro. Cancel anytime." },
+  { t: "Pay securely", d: "Razorpay." },
   { t: "Connect Google Business Profile", d: "OAuth handshake — we never store passwords." },
   { t: "Pick locations", d: "Single shop or 50 outlets. Multi-location built in." },
-  { t: "Tone & templates", d: "Pick a voice and seed reusable response templates." },
+  { t: "Tone", d: "Pick a voice of your choice." },
   { t: "Auto-reply rules", d: "Decide what gets replied automatically vs needs approval." },
-  { t: "WhatsApp / SMS", d: "Add the phone number that should approve replies." },
+  { t: "WhatsApp", d: "Add the phone number that should approve replies." },
   { t: "Approve & relax", d: "We message you on every review. YES, EDIT, SKIP — done." },
 ];
 

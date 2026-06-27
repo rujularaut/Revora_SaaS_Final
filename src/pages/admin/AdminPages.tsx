@@ -8,7 +8,7 @@ import { Inbox, Tag, Plus, Bot, MessageSquare, ShieldCheck, AlertTriangle } from
 export function AdminBusinesses() {
   return (
     <>
-      <PageHeader title="Businesses" subtitle="Every business connected to ReviewPilot." />
+      <PageHeader title="Businesses" subtitle="Every business connected to Revora." />
       <div className="card-soft overflow-hidden">
         <table className="w-full text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-muted-foreground bg-secondary/40">
@@ -144,7 +144,7 @@ export function AdminAIUsage() {
         <StatCard label="Edited by users" value="22%" hint="quality signal" />
         <StatCard label="Estimated cost" value="₹18,420" trend="-4%" />
       </div>
-      <EmptyState icon={Bot} title="Detailed token charts" message="Tone usage, template usage, and cost-over-time charts will appear here." />
+      <EmptyState icon={Bot} title="Detailed token charts" message="Tone usage, and cost-over-time charts will appear here." />
     </>
   );
 }
@@ -152,7 +152,7 @@ export function AdminAIUsage() {
 export function AdminWhatsAppLogs() {
   return (
     <>
-      <PageHeader title="WhatsApp / SMS Logs" subtitle="Delivery and approval events." />
+      <PageHeader title="WhatsApp Logs" subtitle="Delivery and approval events." />
       <div className="grid sm:grid-cols-4 gap-4 mb-6">
         <StatCard label="Sent" value="12,840" icon={MessageSquare} />
         <StatCard label="Delivered" value="98.6%" />

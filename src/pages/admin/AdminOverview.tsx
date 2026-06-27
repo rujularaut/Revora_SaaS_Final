@@ -22,7 +22,6 @@ export default function AdminOverview() {
         <StatCard label="Replies / mo" value="34.1k" trend="+19%" />
         <StatCard label="Monthly Revenue" value="₹5.99L" trend="+18%" icon={IndianRupee} />
         <StatCard label="Razorpay" value="₹4.01L" hint="67%" />
-        <StatCard label="Stripe" value="$1,980" hint="33%" />
         <StatCard label="Net Profit" value="₹4.42L" trend="+21%" />
       </div>
 
@@ -36,7 +35,6 @@ export default function AdminOverview() {
               <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
               <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
               <Bar dataKey="razorpay" stackId="a" fill="hsl(var(--bloom))" radius={[0, 0, 0, 0]} />
-              <Bar dataKey="stripe" stackId="a" fill="hsl(var(--teal))" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

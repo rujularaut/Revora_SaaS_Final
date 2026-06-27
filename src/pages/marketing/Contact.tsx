@@ -12,8 +12,7 @@ export default function Contact() {
           </p>
           <div className="mt-10 space-y-4">
             <ContactRow icon={MessageCircle} label="WhatsApp support" value="+91 98xxx 00000" />
-            <ContactRow icon={Phone} label="SMS support" value="+91 98xxx 11111" />
-            <ContactRow icon={Mail} label="Email" value="hello@reviewpilot.ai" />
+            <ContactRow icon={Mail} label="Email" value="hello@Revora.ai" />
             <ContactRow icon={Calendar} label="Book a demo" value="30-min walkthrough" />
           </div>
         </div>

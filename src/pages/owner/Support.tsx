@@ -7,8 +7,7 @@ export default function Support() {
       <PageHeader title="Support" subtitle="We're here when you need us." />
       <div className="grid md:grid-cols-3 gap-4 mb-8">
         <Channel icon={MessageCircle} label="WhatsApp" value="+91 98xxx 00000" />
-        <Channel icon={Phone} label="SMS" value="+91 98xxx 11111" />
-        <Channel icon={Mail} label="Email" value="hello@reviewpilot.ai" />
+        <Channel icon={Mail} label="Email" value="hello@Revora.ai" />
       </div>
       <div className="card-soft p-6">
         <h3 className="font-serif text-xl mb-4">Open a ticket</h3>

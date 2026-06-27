@@ -10,9 +10,8 @@ const onboarding = [
   { t: "Connect Google Business Profile", done: true },
   { t: "Select locations", done: true },
   { t: "Select AI tone", done: true },
-  { t: "Create templates", done: false },
   { t: "Configure auto-reply rules", done: false },
-  { t: "Add WhatsApp/SMS number", done: false },
+  { t: "Add WhatsApp number", done: false },
   { t: "Send test approval message", done: false },
 ];
 
