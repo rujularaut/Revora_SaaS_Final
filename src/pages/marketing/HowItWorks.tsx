@@ -1,5 +1,5 @@
 const steps = [
-  { t: "Sign up", d: "Create your owner account in 30 seconds." },
+  { t: "Sign up", d: "Create your user account in 30 seconds." },
   { t: "Choose a plan", d: " Growth or Pro. Cancel anytime." },
   { t: "Pay securely", d: "Razorpay." },
   { t: "Connect Google Business Profile", d: "OAuth handshake — we never store passwords." },
@@ -16,7 +16,7 @@ export default function HowItWorks() {
       <div className="text-center max-w-2xl mx-auto mb-16">
         <span className="eyebrow">How it works</span>
         <h1 className="editorial-h1 mt-3">From signup to <span className="italic">reply</span> in minutes</h1>
-        <p className="mt-5 text-muted-foreground">A linear, calm flow designed for busy owners — no developer required.</p>
+        <p className="mt-5 text-muted-foreground">A linear, calm flow designed for busy users — no developer required.</p>
       </div>
       <ol className="max-w-3xl mx-auto space-y-4">
         {steps.map((s, i) => (

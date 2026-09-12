@@ -1,5 +1,5 @@
 import { ReactNode, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, Navigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { LogOut, Menu, X, Search, Bell } from "lucide-react";
@@ -47,11 +47,11 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
         <div className="p-3 border-t border-sidebar-border">
           <div className="flex items-center gap-3 px-3 py-2">
             <div className="size-8 rounded-full bg-bloom-soft text-bloom grid place-items-center text-xs font-semibold">
-              {name.split(" ").map(n => n[0]).join("").slice(0, 2)}
+              {name ? name.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase() : "U"}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium truncate">{name}</div>
-              <div className="text-xs text-muted-foreground truncate">{brandSuffix === "Admin" ? "Founder" : "Owner"}</div>
+              <div className="text-sm font-medium truncate">{name || "User"}</div>
+              <div className="text-xs text-muted-foreground truncate">{brandSuffix === "Admin" ? "Administrator" : "User"}</div>
             </div>
             <button onClick={() => { logout(); nav("/"); }} className="p-1.5 hover:bg-secondary rounded-md" title="Sign out">
               <LogOut className="size-4 text-muted-foreground" />
@@ -81,10 +81,9 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
   );
 }
 
-export function RoleGuard({ role, children }: { role: "owner" | "admin"; children: ReactNode }) {
-  const { role: r } = useAuth();
-  // For prototype, always allow — show notice if not signed in
-  if (!r) return <>{children}</>;
-  if (r !== role) return <>{children}</>;
+export function RoleGuard({ role, children }: { role: "user" | "admin"; children: ReactNode }) {
+  const { role: currentRole, token } = useAuth();
+  if (!token || !currentRole) return <Navigate to={role === "admin" ? "/admin/login" : "/login"} replace />;
+  if (currentRole !== role) return <Navigate to={currentRole === "admin" ? "/admin" : "/app"} replace />;
   return <>{children}</>;
 }

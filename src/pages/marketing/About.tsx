@@ -5,10 +5,10 @@ export default function About() {
       <h1 className="editorial-h1 mt-3">We help small businesses <span className="italic">protect</span> their online reputation</h1>
       <div className="prose prose-slate mt-10 space-y-6 text-lg text-foreground/80 leading-relaxed font-serif">
         <p>
-          Every review is a customer reaching out. Most owners we met were overwhelmed — replying to reviews felt like another chore on a never-ending list, and silence was costing them stars.
+          Every review is a customer reaching out. Most users we met were overwhelmed — replying to reviews felt like another chore on a never-ending list, and silence was costing them stars.
         </p>
         <p>
-          Revora AI was built to give owners back their time without giving up their voice. Our AI drafts thoughtful, brand-aligned responses; you approve them in a tap on WhatsApp.
+          Revora AI was built to give users back their time without giving up their voice. Our AI drafts thoughtful, brand-aligned responses; you approve them in a tap on WhatsApp.
         </p>
         <p>
           We believe technology should feel like a calm, capable assistant — not another notification. That's the standard we hold ourselves to.

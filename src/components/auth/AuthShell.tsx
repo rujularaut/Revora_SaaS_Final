@@ -1,6 +1,5 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ReactNode } from "react";
-import { useAuth } from "@/lib/auth";
 
 export function AuthShell({
   title,
@@ -50,11 +49,3 @@ export function Field({ label, ...rest }: any) {
   );
 }
 
-export function useMockLogin() {
-  const { login } = useAuth();
-  const nav = useNavigate();
-  return (role: "owner" | "admin") => {
-    login(role, role === "admin" ? "Founder" : "Aarav Mehta");
-    nav(role === "admin" ? "/admin" : "/app");
-  };
-}

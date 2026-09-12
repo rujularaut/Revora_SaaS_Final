@@ -1,20 +1,43 @@
-import { Link } from "react-router-dom";
-import { AuthShell, Field, useMockLogin } from "@/components/auth/AuthShell";
-import { ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { AuthShell, Field } from "@/components/auth/AuthShell";
+import { useAuth } from "@/lib/auth";
+import { ShieldCheck, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 export default function AdminLogin() {
-  const login = useMockLogin();
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    try {
+      await login({ email: email.trim(), password });
+      navigate("/admin");
+    } catch (err: any) {
+      toast.error(err.message || "Unable to sign in.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <AuthShell title="Admin console" subtitle="Restricted access for Revora staff."
-      footer={<><Link to="/login" className="text-foreground underline">Owner sign in</Link></>}>
-      <form onSubmit={e => { e.preventDefault(); login("admin"); }} className="space-y-4">
+      footer={<><Link to="/login" className="text-foreground underline">User sign in</Link></>}>
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div className="card-soft p-3 flex items-center gap-3 text-xs text-muted-foreground bg-secondary/40">
-          <ShieldCheck className="size-4 text-bloom" /> 2FA enforced for all admin sessions.
+          <ShieldCheck className="size-4 text-bloom" /> Sign in with an authorized Revora account.
         </div>
-        <Field label="Admin email" type="email" defaultValue="founder@Revora.ai" />
-        <Field label="Password" type="password" defaultValue="demo1234" />
-        <Field label="2FA code" placeholder="6-digit code" defaultValue="123456" />
-        <button className="w-full rounded-full bg-primary text-primary-foreground py-3 font-medium">Enter console</button>
+        <Field label="Admin email" type="email" value={email} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setEmail(event.target.value)} required />
+        <Field label="Password" type="password" value={password} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)} required />
+        <button disabled={loading} className="w-full rounded-full bg-primary text-primary-foreground py-3 font-medium flex items-center justify-center gap-2 disabled:opacity-50">
+          {loading && <Loader2 className="size-4 animate-spin" />}
+          {loading ? "Signing in..." : "Enter console"}
+        </button>
       </form>
     </AuthShell>
   );

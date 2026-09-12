@@ -1,4 +1,4 @@
-import { DashboardShell, NavItem } from "@/components/dashboard/DashboardShell";
+import { DashboardShell, NavItem, RoleGuard } from "@/components/dashboard/DashboardShell";
 import { LayoutDashboard, Star, MapPin, Bot, FileText, Wand2, Bell, ShieldCheck, MessageSquare, BarChart3, CreditCard, Tag, Settings, LifeBuoy } from "lucide-react";
 
 const items: NavItem[] = [
@@ -19,5 +19,5 @@ const items: NavItem[] = [
 ];
 
 export default function OwnerLayout() {
-  return <DashboardShell items={items} brandSuffix="Owner" />;
+  return <RoleGuard role="user"><DashboardShell items={items} brandSuffix="User" /></RoleGuard>;
 }

@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: revora_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: revora_db
+      POSTGRES_USER: revora
+      POSTGRES_PASSWORD: revorapass
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U revora -d revora_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+    driver: local

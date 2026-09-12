@@ -1,19 +1,88 @@
-import { Link } from "react-router-dom";
-import { AuthShell, Field, useMockLogin } from "@/components/auth/AuthShell";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { AuthShell, Field } from "@/components/auth/AuthShell";
+import { useAuth } from "@/lib/auth";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
 
 export default function Login() {
-  const login = useMockLogin();
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const [loading, setLoading] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password) {
+      toast.error("Please enter both email and password.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await login({ email: email.trim(), password });
+      toast.success("Welcome back!");
+      navigate("/app");
+    } catch (err: any) {
+      toast.error(err.message || "Invalid email or password.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <AuthShell title="Welcome back" subtitle="Sign in to your business owner dashboard."
-      footer={<>New here? <Link to="/signup" className="text-foreground underline">Create an account</Link> · <Link to="/admin/login" className="text-foreground underline">Admin login</Link></>}>
-      <form onSubmit={e => { e.preventDefault(); login("owner"); }} className="space-y-4">
-        <Field label="Email" type="email" placeholder="you@business.com" defaultValue="aarav@glowsalon.in" />
-        <Field label="Password" type="password" placeholder="••••••••" defaultValue="demo1234" />
+    <AuthShell
+      title="Welcome back"
+      subtitle="Sign in to your user dashboard."
+      footer={
+        <>
+          New here?{" "}
+          <Link to="/signup" className="text-foreground underline font-medium">
+            Create an account
+          </Link>{" "}
+          ·{" "}
+          <Link to="/admin/login" className="text-foreground underline font-medium">
+            Admin login
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field
+          label="Email"
+          type="email"
+          name="email"
+          value={email}
+          onChange={(e: any) => setEmail(e.target.value)}
+          placeholder="you@business.com"
+          required
+        />
+        <Field
+          label="Password"
+          type="password"
+          name="password"
+          value={password}
+          onChange={(e: any) => setPassword(e.target.value)}
+          placeholder="••••••••"
+          required
+        />
         <div className="flex justify-between text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" className="accent-bloom" /> Remember me</label>
-          <Link to="/forgot-password" className="text-bloom">Forgot password?</Link>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="accent-bloom" /> Remember me
+          </label>
+          <Link to="/forgot-password" className="text-bloom hover:underline">
+            Forgot password?
+          </Link>
         </div>
-        <button className="w-full rounded-full bg-primary text-primary-foreground py-3 font-medium">Sign in</button>
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full rounded-full bg-primary text-primary-foreground py-3 font-medium hover:opacity-90 transition flex items-center justify-center gap-2 disabled:opacity-50"
+        >
+          {loading && <Loader2 className="size-4 animate-spin" />}
+          {loading ? "Signing in..." : "Sign in"}
+        </button>
       </form>
     </AuthShell>
   );
