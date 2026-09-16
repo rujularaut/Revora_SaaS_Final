@@ -1,6 +1,6 @@
 export type Sentiment = "Positive" | "Neutral" | "Negative";
 export type ReplyStatus = "Posted" | "Pending" | "Failed" | "Skipped" | "Waiting";
-export type OwnerAction = "YES" | "EDIT" | "SKIP" | "Pending";
+export type UserAction = "YES" | "EDIT" | "SKIP" | "Pending";
 
 export interface Review {
   id: string;
@@ -12,7 +12,7 @@ export interface Review {
   date: string;
   sentiment: Sentiment;
   aiDraft: string;
-  ownerAction: OwnerAction;
+  userAction: UserAction;
   replyStatus: ReplyStatus;
   business?: string;
 }
@@ -33,14 +33,14 @@ export interface Location {
 }
 
 export const mockReviews: Review[] = [
-  { id: "r1", reviewer: "Eleanor Vance", avatar: "EV", rating: 5, text: "The attention to detail during my visit was exceptional. The staff anticipated my needs before I even voiced them.", location: "Glow Salon — Pune", date: "2h ago", sentiment: "Positive", aiDraft: "Dear Eleanor, we are delighted to hear our team made your visit memorable. Anticipating our guests' needs is at the heart of our service philosophy.", ownerAction: "Pending", replyStatus: "Waiting" },
-  { id: "r2", reviewer: "Marcus Theron", avatar: "MT", rating: 4, text: "Fast service and the team really understood our complex requirements. Will be returning.", location: "Bloom Café — Mumbai", date: "5h ago", sentiment: "Positive", aiDraft: "Hi Marcus, thank you for the feedback. We're thrilled our team handled things with the speed you expected.", ownerAction: "YES", replyStatus: "Posted" },
-  { id: "r3", reviewer: "Anita Desai", avatar: "AD", rating: 1, text: "Very bad service, had to wait 1 hour for my appointment. Staff was rude and unprofessional.", location: "Glow Salon — Pune", date: "1d ago", sentiment: "Negative", aiDraft: "Hi Anita, we're truly sorry for the experience you had. This is not the standard we hold ourselves to. Our manager will reach out personally.", ownerAction: "Pending", replyStatus: "Pending" },
-  { id: "r4", reviewer: "Julian Thorne", avatar: "JT", rating: 4, text: "The atmosphere was refined, though wait time for the main course was longer than anticipated.", location: "Bloom Café — Mumbai", date: "2d ago", sentiment: "Neutral", aiDraft: "Dear Julian, thank you for your kind words and honest feedback. We are working on streamlining our service flow.", ownerAction: "EDIT", replyStatus: "Posted" },
-  { id: "r5", reviewer: "Priya Menon", avatar: "PM", rating: 5, text: "Best experience! Highly recommend.", location: "Vital Clinic — Bengaluru", date: "3d ago", sentiment: "Positive", aiDraft: "Thank you so much, Priya! We're grateful for your kind words.", ownerAction: "YES", replyStatus: "Posted" },
-  { id: "r6", reviewer: "Rahul Shah", avatar: "RS", rating: 2, text: "Trainer was not attentive. Expected better for the price.", location: "Forge Gym — Delhi", date: "3d ago", sentiment: "Negative", aiDraft: "Hi Rahul, we apologize for falling short. Our head trainer would like to make this right — please expect a call.", ownerAction: "Pending", replyStatus: "Waiting" },
-  { id: "r7", reviewer: "Sara Iyer", avatar: "SI", rating: 5, text: "", location: "Glow Salon — Pune", date: "4d ago", sentiment: "Positive", aiDraft: "Thank you for the 5-star rating, Sara! We appreciate you.", ownerAction: "YES", replyStatus: "Posted" },
-  { id: "r8", reviewer: "Devansh Kapoor", avatar: "DK", rating: 3, text: "Decent place. Could be better.", location: "Bloom Café — Mumbai", date: "5d ago", sentiment: "Neutral", aiDraft: "Thanks for the feedback, Devansh. We'd love to know how we can improve next time.", ownerAction: "SKIP", replyStatus: "Skipped" },
+  { id: "r1", reviewer: "Eleanor Vance", avatar: "EV", rating: 5, text: "The attention to detail during my visit was exceptional. The staff anticipated my needs before I even voiced them.", location: "Glow Salon — Pune", date: "2h ago", sentiment: "Positive", aiDraft: "Dear Eleanor, we are delighted to hear our team made your visit memorable. Anticipating our guests' needs is at the heart of our service philosophy.", userAction: "Pending", replyStatus: "Waiting" },
+  { id: "r2", reviewer: "Marcus Theron", avatar: "MT", rating: 4, text: "Fast service and the team really understood our complex requirements. Will be returning.", location: "Bloom Café — Mumbai", date: "5h ago", sentiment: "Positive", aiDraft: "Hi Marcus, thank you for the feedback. We're thrilled our team handled things with the speed you expected.", userAction: "YES", replyStatus: "Posted" },
+  { id: "r3", reviewer: "Anita Desai", avatar: "AD", rating: 1, text: "Very bad service, had to wait 1 hour for my appointment. Staff was rude and unprofessional.", location: "Glow Salon — Pune", date: "1d ago", sentiment: "Negative", aiDraft: "Hi Anita, we're truly sorry for the experience you had. This is not the standard we hold ourselves to. Our manager will reach out personally.", userAction: "Pending", replyStatus: "Pending" },
+  { id: "r4", reviewer: "Julian Thorne", avatar: "JT", rating: 4, text: "The atmosphere was refined, though wait time for the main course was longer than anticipated.", location: "Bloom Café — Mumbai", date: "2d ago", sentiment: "Neutral", aiDraft: "Dear Julian, thank you for your kind words and honest feedback. We are working on streamlining our service flow.", userAction: "EDIT", replyStatus: "Posted" },
+  { id: "r5", reviewer: "Priya Menon", avatar: "PM", rating: 5, text: "Best experience! Highly recommend.", location: "Vital Clinic — Bengaluru", date: "3d ago", sentiment: "Positive", aiDraft: "Thank you so much, Priya! We're grateful for your kind words.", userAction: "YES", replyStatus: "Posted" },
+  { id: "r6", reviewer: "Rahul Shah", avatar: "RS", rating: 2, text: "Trainer was not attentive. Expected better for the price.", location: "Forge Gym — Delhi", date: "3d ago", sentiment: "Negative", aiDraft: "Hi Rahul, we apologize for falling short. Our head trainer would like to make this right — please expect a call.", userAction: "Pending", replyStatus: "Waiting" },
+  { id: "r7", reviewer: "Sara Iyer", avatar: "SI", rating: 5, text: "", location: "Glow Salon — Pune", date: "4d ago", sentiment: "Positive", aiDraft: "Thank you for the 5-star rating, Sara! We appreciate you.", userAction: "YES", replyStatus: "Posted" },
+  { id: "r8", reviewer: "Devansh Kapoor", avatar: "DK", rating: 3, text: "Decent place. Could be better.", location: "Bloom Café — Mumbai", date: "5d ago", sentiment: "Neutral", aiDraft: "Thanks for the feedback, Devansh. We'd love to know how we can improve next time.", userAction: "SKIP", replyStatus: "Skipped" },
 ];
 
 export const mockLocations: Location[] = [

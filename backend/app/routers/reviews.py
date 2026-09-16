@@ -1,7 +1,9 @@
 from typing import List, Optional
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
@@ -10,9 +12,23 @@ from app.models.user import User
 from app.models.business import Business
 from app.models.location import Location
 from app.models.review import Review
+from app.models.settings import AISettings
 from app.schemas.review import ReviewCreate, ReviewActionUpdate, ReviewResponse
 
 router = APIRouter(prefix="/reviews", tags=["Reviews & Inbox"])
+
+
+class BulkReviewActionRequest(BaseModel):
+    review_ids: List[int]
+    action: str = Field(description="YES or SKIP")
+
+
+class CreateManualReviewRequest(BaseModel):
+    location_id: int
+    reviewer_name: str = Field(min_length=2, max_length=255)
+    rating: int = Field(ge=1, le=5)
+    text: Optional[str] = ""
+    review_date: Optional[str] = "Just now"
 
 
 def map_review_to_response(r: Review) -> ReviewResponse:
@@ -26,7 +42,7 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         review_date=r.review_date,
         sentiment=r.sentiment,
         ai_draft=r.ai_draft,
-        owner_action=r.owner_action,
+        user_action=r.user_action,
         reply_status=r.reply_status,
         final_reply_text=r.final_reply_text,
         location_id=r.location_id,
@@ -35,118 +51,9 @@ def map_review_to_response(r: Review) -> ReviewResponse:
     )
 
 
-async def seed_initial_reviews(business_id: int, location_id: int, location_name: str, db: AsyncSession):
-    samples = [
-        {
-            "reviewer_name": "Eleanor Vance",
-            "avatar_initials": "EV",
-            "rating": 5,
-            "text": "The attention to detail during my visit was exceptional. The staff anticipated my needs before I even voiced them.",
-            "review_date": "2h ago",
-            "sentiment": "Positive",
-            "ai_draft": "Dear Eleanor, we are delighted to hear our team made your visit memorable. Anticipating our guests' needs is at the heart of our service philosophy.",
-            "owner_action": "Pending",
-            "reply_status": "Waiting",
-        },
-        {
-            "reviewer_name": "Marcus Theron",
-            "avatar_initials": "MT",
-            "rating": 4,
-            "text": "Fast service and the team really understood our complex requirements. Will be returning.",
-            "review_date": "5h ago",
-            "sentiment": "Positive",
-            "ai_draft": "Hi Marcus, thank you for the feedback. We're thrilled our team handled things with the speed you expected.",
-            "owner_action": "YES",
-            "reply_status": "Posted",
-        },
-        {
-            "reviewer_name": "Anita Desai",
-            "avatar_initials": "AD",
-            "rating": 1,
-            "text": "Very bad service, had to wait 1 hour for my appointment. Staff was rude and unprofessional.",
-            "review_date": "1d ago",
-            "sentiment": "Negative",
-            "ai_draft": "Hi Anita, we're truly sorry for the experience you had. This is not the standard we hold ourselves to. Our manager will reach out personally to make this right.",
-            "owner_action": "Pending",
-            "reply_status": "Pending",
-        },
-        {
-            "reviewer_name": "Julian Thorne",
-            "avatar_initials": "JT",
-            "rating": 4,
-            "text": "The atmosphere was refined, though wait time for the main course was longer than anticipated.",
-            "review_date": "2d ago",
-            "sentiment": "Neutral",
-            "ai_draft": "Dear Julian, thank you for your kind words and honest feedback. We are working on streamlining our service flow.",
-            "owner_action": "EDIT",
-            "reply_status": "Posted",
-        },
-        {
-            "reviewer_name": "Priya Menon",
-            "avatar_initials": "PM",
-            "rating": 5,
-            "text": "Best experience! Highly recommend to everyone in the area.",
-            "review_date": "3d ago",
-            "sentiment": "Positive",
-            "ai_draft": "Thank you so much, Priya! We're grateful for your kind words and 5-star review.",
-            "owner_action": "YES",
-            "reply_status": "Posted",
-        },
-        {
-            "reviewer_name": "Rahul Shah",
-            "avatar_initials": "RS",
-            "rating": 2,
-            "text": "Service was not attentive. Expected much better for the price point.",
-            "review_date": "3d ago",
-            "sentiment": "Negative",
-            "ai_draft": "Hi Rahul, we apologize for falling short of your expectations. Our manager would like to make this right — please expect a follow up.",
-            "owner_action": "Pending",
-            "reply_status": "Waiting",
-        },
-        {
-            "reviewer_name": "Sara Iyer",
-            "avatar_initials": "SI",
-            "rating": 5,
-            "text": "",
-            "review_date": "4d ago",
-            "sentiment": "Positive",
-            "ai_draft": "Thank you for the 5-star rating, Sara! We appreciate your support.",
-            "owner_action": "YES",
-            "reply_status": "Posted",
-        },
-        {
-            "reviewer_name": "Devansh Kapoor",
-            "avatar_initials": "DK",
-            "rating": 3,
-            "text": "Decent place. Could be better with service speed.",
-            "review_date": "5d ago",
-            "sentiment": "Neutral",
-            "ai_draft": "Thanks for the feedback, Devansh. We'd love to know how we can improve for your next visit.",
-            "owner_action": "SKIP",
-            "reply_status": "Skipped",
-        },
-    ]
-
-    for s in samples:
-        rev = Review(
-            reviewer_name=s["reviewer_name"],
-            avatar_initials=s["avatar_initials"],
-            rating=s["rating"],
-            text=s["text"],
-            review_date=s["review_date"],
-            sentiment=s["sentiment"],
-            ai_draft=s["ai_draft"],
-            owner_action=s["owner_action"],
-            reply_status=s["reply_status"],
-            location_id=location_id,
-            business_id=business_id,
-        )
-        db.add(rev)
-    await db.commit()
-
-
 @router.get("", response_model=List[ReviewResponse])
 async def list_reviews(
+    search: Optional[str] = Query(None, description="Search reviewer name or review text"),
     sentiment: Optional[str] = Query(None, description="Filter by sentiment: Positive, Neutral, Negative"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by reply status: Posted, Pending, Waiting, Skipped"),
     location_id: Optional[int] = Query(None, description="Filter by specific location ID"),
@@ -154,53 +61,32 @@ async def list_reviews(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    List all reviews belonging to the current user's business with filtering.
+    List all reviews belonging to the current user's business with search and filtering.
     """
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
         return []
 
-    # Check if reviews exist; if 0, auto-seed
-    count_stmt = select(Review).where(Review.business_id == business.id)
-    count_res = await db.execute(count_stmt)
-    existing_reviews = count_res.scalars().all()
-
-    if not existing_reviews:
-        # Get first location
-        loc_stmt = select(Location).where(Location.business_id == business.id)
-        loc_res = await db.execute(loc_stmt)
-        location = loc_res.scalars().first()
-        if not location:
-            # Create default location
-            location = Location(
-                name=f"{business.name} — Main Branch",
-                address="12 FC Road",
-                city="Pune",
-                business_id=business.id,
-            )
-            db.add(location)
-            await db.commit()
-            await db.refresh(location)
-
-        await seed_initial_reviews(business.id, location.id, location.name, db)
-
-    # Build query
     stmt = (
         select(Review)
         .where(Review.business_id == business.id)
         .options(selectinload(Review.location))
-        .order_by(Review.id.asc())
+        .order_by(Review.id.desc())
     )
 
     if location_id:
         stmt = stmt.where(Review.location_id == location_id)
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        stmt = stmt.where(or_(Review.reviewer_name.ilike(term), Review.text.ilike(term)))
 
     if sentiment and sentiment.lower() != "all":
         stmt = stmt.where(Review.sentiment.ilike(sentiment))
 
     if status_filter and status_filter.lower() != "all":
         if status_filter.lower() == "new":
-            stmt = stmt.where(Review.owner_action == "Pending")
+            stmt = stmt.where(Review.user_action == "Pending")
         elif status_filter.lower() == "replied":
             stmt = stmt.where(Review.reply_status == "Posted")
         elif status_filter.lower() == "pending approval":
@@ -211,6 +97,90 @@ async def list_reviews(
     result = await db.execute(stmt)
     reviews = result.scalars().all()
     return [map_review_to_response(r) for r in reviews]
+
+
+@router.post("", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
+async def create_review(
+    req: CreateManualReviewRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create a new customer review (from Google Sync or test input) with dynamic AI reply drafting.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    # Validate location
+    loc_stmt = select(Location).where(Location.id == req.location_id, Location.business_id == business.id)
+    loc_res = await db.execute(loc_stmt)
+    location = loc_res.scalar_one_or_none()
+    if not location:
+        raise HTTPException(status_code=404, detail="Specified business location not found.")
+
+    # Calculate sentiment
+    if req.rating >= 4:
+        sentiment = "Positive"
+    elif req.rating == 3:
+        sentiment = "Neutral"
+    else:
+        sentiment = "Negative"
+
+    # Get AI settings for voice
+    ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
+    ai_res = await db.execute(ai_stmt)
+    ai_settings = ai_res.scalar_one_or_none()
+    tone = (ai_settings.default_tone if ai_settings else "Warm").lower()
+
+    # Generate dynamic initial AI draft
+    biz_name = business.name
+    if req.rating <= 2:
+        ai_draft = f"Dear {req.reviewer_name}, thank you for your feedback. We sincerely apologize that your experience did not meet expectations at {biz_name}. Our management is actively reviewing this."
+    elif "casual" in tone:
+        ai_draft = f"Thanks a lot for the review, {req.reviewer_name}! 😊 We loved having you at {biz_name}. See you again soon!"
+    elif "formal" in tone or "professional" in tone:
+        ai_draft = f"Thank you for your review, {req.reviewer_name}. The {biz_name} team appreciates your patronage and looks forward to your next visit."
+    else:
+        ai_draft = f"Hi {req.reviewer_name}, thank you so much for your review! We are delighted you enjoyed your time with us at {biz_name}."
+
+    initials = "".join([part[0].upper() for part in req.reviewer_name.split()[:2]]) or "CU"
+
+    # Check auto-reply mode
+    auto_reply = location.auto_reply_mode == "Auto" and req.rating >= 4
+    user_action = "YES" if auto_reply else "Pending"
+    reply_status = "Posted" if auto_reply else "Waiting"
+
+    review = Review(
+        reviewer_name=req.reviewer_name.strip(),
+        avatar_initials=initials,
+        rating=req.rating,
+        text=req.text or "",
+        review_date=req.review_date or "Just now",
+        sentiment=sentiment,
+        ai_draft=ai_draft,
+        user_action=user_action,
+        reply_status=reply_status,
+        final_reply_text=ai_draft if auto_reply else None,
+        location_id=location.id,
+        business_id=business.id,
+    )
+    db.add(review)
+
+    # Update location aggregates
+    location.total_reviews += 1
+    if not auto_reply:
+        location.pending_replies += 1
+    if req.rating <= 2:
+        location.negative_reviews += 1
+
+    await db.commit()
+    await db.refresh(review)
+
+    # Reload with location relationship
+    reloaded_stmt = select(Review).where(Review.id == review.id).options(selectinload(Review.location))
+    reloaded_res = await db.execute(reloaded_stmt)
+    return map_review_to_response(reloaded_res.scalar_one())
 
 
 @router.put("/{review_id}/action", response_model=ReviewResponse)
@@ -240,23 +210,99 @@ async def perform_review_action(
 
     action = req.action.upper()
     if action == "YES":
-        review.owner_action = "YES"
+        review.user_action = "YES"
         review.reply_status = "Posted"
         review.final_reply_text = req.reply_text or review.ai_draft
     elif action == "EDIT":
-        review.owner_action = "EDIT"
+        review.user_action = "EDIT"
         review.reply_status = "Posted"
         review.final_reply_text = req.reply_text or review.ai_draft
         if req.reply_text:
             review.ai_draft = req.reply_text
     elif action == "SKIP":
-        review.owner_action = "SKIP"
+        review.user_action = "SKIP"
         review.reply_status = "Skipped"
     else:
         raise HTTPException(status_code=400, detail="Invalid action. Allowed: YES, EDIT, SKIP")
 
     await db.commit()
     await db.refresh(review)
+    return map_review_to_response(review)
+
+
+@router.post("/bulk-action")
+async def perform_bulk_review_action(
+    req: BulkReviewActionRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Apply bulk action across multiple reviews.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(Review).where(Review.id.in_(req.review_ids), Review.business_id == business.id)
+    res = await db.execute(stmt)
+    reviews = res.scalars().all()
+
+    action = req.action.upper()
+    count = 0
+    for r in reviews:
+        if action == "YES":
+            r.user_action = "YES"
+            r.reply_status = "Posted"
+            r.final_reply_text = r.ai_draft
+            count += 1
+        elif action == "SKIP":
+            r.user_action = "SKIP"
+            r.reply_status = "Skipped"
+            count += 1
+
+    await db.commit()
+    return {"message": f"Successfully updated {count} reviews with action '{action}'."}
+
+
+@router.post("/{review_id}/regenerate-ai", response_model=ReviewResponse)
+async def regenerate_ai_reply(
+    review_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Generate an alternate AI reply for a specific review based on AI voice settings.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(Review).where(Review.id == review_id, Review.business_id == business.id).options(selectinload(Review.location))
+    res = await db.execute(stmt)
+    review = res.scalar_one_or_none()
+
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found")
+
+    ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
+    ai_res = await db.execute(ai_stmt)
+    ai_settings = ai_res.scalar_one_or_none()
+    tone = (ai_settings.default_tone if ai_settings else "Warm").lower()
+    biz_name = business.name
+
+    if review.rating <= 2:
+        new_draft = f"Dear {review.reviewer_name}, thank you for your feedback. We regret that we did not meet our high standards during your visit to {biz_name}. Our management team is reviewing this with our staff."
+    elif tone == "casual":
+        new_draft = f"Thanks so much for the stellar review, {review.reviewer_name}! 🌟 The entire {biz_name} crew loved having you over. See you again super soon!"
+    elif tone == "formal" or tone == "professional":
+        new_draft = f"We express our gratitude to {review.reviewer_name} for sharing your valued experience at {biz_name}. We remain committed to your complete satisfaction."
+    else:
+        new_draft = f"Thank you so much, {review.reviewer_name}! We are thrilled you had such a great time with us at {biz_name}. We look forward to seeing you again!"
+
+    review.ai_draft = new_draft
+    await db.commit()
+    await db.refresh(review)
+
     return map_review_to_response(review)
 
 
@@ -279,7 +325,7 @@ async def list_negative_alerts(
             (Review.sentiment == "Negative") | (Review.rating <= 2),
         )
         .options(selectinload(Review.location))
-        .order_by(Review.id.asc())
+        .order_by(Review.id.desc())
     )
     result = await db.execute(stmt)
     reviews = result.scalars().all()

@@ -1,16 +1,25 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, Navigate } from "react-router-dom";
 import { AuthShell, Field } from "@/components/auth/AuthShell";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, token, user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
+
+  // If already logged in, redirect
+  if (token) {
+    if (user?.role === "admin") {
+      return <Navigate to="/admin" replace />;
+    }
+    return <Navigate to="/app" replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,7 +30,7 @@ export default function Login() {
 
     setLoading(true);
     try {
-      await login({ email: email.trim(), password });
+      await login({ email: email.trim(), password, rememberMe });
       toast.success("Welcome back!");
       navigate("/app");
     } catch (err: any) {
@@ -67,11 +76,17 @@ export default function Login() {
           placeholder="••••••••"
           required
         />
-        <div className="flex justify-between text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" className="accent-bloom" /> Remember me
+        <div className="flex justify-between text-sm items-center">
+          <label className="flex items-center gap-2 cursor-pointer text-muted-foreground hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="accent-primary size-4 rounded"
+            />
+            Remember me
           </label>
-          <Link to="/forgot-password" className="text-bloom hover:underline">
+          <Link to="/forgot-password" className="text-primary hover:underline text-xs font-medium">
             Forgot password?
           </Link>
         </div>

@@ -1,5 +1,8 @@
-from pydantic import BaseModel
-from typing import Optional
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+UserAction = Literal["Pending", "YES", "EDIT", "SKIP"]
+ReplyStatus = Literal["Waiting", "Posted", "Pending", "Skipped", "Failed"]
 
 
 class ReviewBase(BaseModel):
@@ -10,8 +13,8 @@ class ReviewBase(BaseModel):
     review_date: Optional[str] = "Just now"
     sentiment: Optional[str] = "Positive"
     ai_draft: Optional[str] = ""
-    owner_action: Optional[str] = "Pending"
-    reply_status: Optional[str] = "Waiting"
+    user_action: Optional[UserAction] = "Pending"
+    reply_status: Optional[ReplyStatus] = "Waiting"
     final_reply_text: Optional[str] = None
     location_id: int
 
@@ -21,8 +24,8 @@ class ReviewCreate(ReviewBase):
 
 
 class ReviewActionUpdate(BaseModel):
-    action: str  # YES, EDIT, SKIP
-    reply_text: Optional[str] = None
+    action: Literal["YES", "EDIT", "SKIP"]
+    reply_text: Optional[str] = Field(default=None, max_length=5000)
 
 
 class ReviewResponse(BaseModel):
@@ -34,8 +37,8 @@ class ReviewResponse(BaseModel):
     review_date: str
     sentiment: str
     ai_draft: str
-    owner_action: str
-    reply_status: str
+    user_action: UserAction
+    reply_status: ReplyStatus
     final_reply_text: Optional[str] = None
     location_id: int
     location_name: Optional[str] = None

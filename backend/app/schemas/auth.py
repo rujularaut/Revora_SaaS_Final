@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional
 
@@ -29,6 +30,26 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=10)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UpdateProfileRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    country: Optional[str] = Field(default=None, max_length=100)
+
+
 class UserResponse(BaseModel):
     id: int
     full_name: str
@@ -38,6 +59,10 @@ class UserResponse(BaseModel):
     role: str
     business_name: Optional[str] = None
     business_category: Optional[str] = None
+    current_plan_slug: Optional[str] = "starter"
+    billing_cycle: Optional[str] = "monthly"
+    subscription_status: Optional[str] = "trial"
+    subscription_renews_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True

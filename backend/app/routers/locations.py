@@ -29,27 +29,6 @@ async def list_locations(
     result = await db.execute(stmt)
     locations = result.scalars().all()
 
-    # If first time and no locations exist, seed default initial location
-    if not locations:
-        default_loc = Location(
-            name=f"{business.name} — Main Branch",
-            address="12 FC Road",
-            city="Pune",
-            country="India",
-            rating=4.8,
-            total_reviews=142,
-            pending_replies=3,
-            negative_reviews=1,
-            auto_reply_mode="Safe",
-            whatsapp=current_user.phone or "+91 98xxx 12345",
-            status="Connected",
-            business_id=business.id,
-        )
-        db.add(default_loc)
-        await db.commit()
-        await db.refresh(default_loc)
-        return [default_loc]
-
     return locations
 
 

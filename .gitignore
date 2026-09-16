@@ -21,4 +21,20 @@ dist-ssr
 *.ntvs*
 *.njsproj
 *.sln
+# Environment variables
+.env
+.env.*
+*.env
+backend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+
 *.sw?
+

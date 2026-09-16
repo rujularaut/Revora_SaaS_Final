@@ -196,8 +196,8 @@ export function AdminReviewsMonitor() {
                       <td className="px-4 py-3 tabular-nums font-semibold">{r.rating}★</td>
                       <td className="px-4 py-3 max-w-md truncate">{r.text || <em className="text-muted-foreground">No text</em>}</td>
                       <td className="px-4 py-3">
-                        <StatusBadge tone={r.ownerAction === "YES" ? "active" : r.ownerAction === "SKIP" ? "skipped" : "pending"}>
-                          {r.ownerAction}
+                        <StatusBadge tone={r.userAction === "YES" ? "active" : r.userAction === "SKIP" ? "skipped" : "pending"}>
+                          {r.userAction}
                         </StatusBadge>
                       </td>
                       <td className="px-4 py-3"><StatusBadge tone={r.replyStatus.toLowerCase() as any}>{r.replyStatus}</StatusBadge></td>
@@ -495,7 +495,7 @@ export function AdminWhatsAppLogs() {
       <div className="card-soft overflow-hidden">
         <table className="w-full text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-muted-foreground bg-secondary/40">
-            <tr>{["Customer", "Business", "Type", "Delivery", "Owner response", "Time"].map(h => <th key={h} className="text-left px-4 py-3 font-bold">{h}</th>)}</tr>
+            <tr>{["Customer", "Business", "Type", "Delivery", "User response", "Time"].map(h => <th key={h} className="text-left px-4 py-3 font-bold">{h}</th>)}</tr>
           </thead>
           <tbody>
             {[

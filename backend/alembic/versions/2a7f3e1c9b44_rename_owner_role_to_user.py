@@ -1,4 +1,4 @@
-"""rename owner role to user
+"""rename customer role to user
 
 Revision ID: 2a7f3e1c9b44
 Revises: 0ad179162ca9

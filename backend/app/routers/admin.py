@@ -112,10 +112,10 @@ async def get_admin_overview(
     total_businesses = len(businesses)
     total_locations = len(locations)
     reviews_count = len(reviews)
-    replies_count = sum(1 for r in reviews if r.reply_status == "Posted" or r.owner_action == "YES")
+    replies_count = sum(1 for r in reviews if r.reply_status == "Posted" or r.user_action == "YES")
 
     # Build recent signups list
-    biz_map = {b.owner_id: b for b in businesses}
+    biz_map = {b.user_id: b for b in businesses}
     recent_signups: List[AdminUserItem] = []
 
     for u in users[:10]:
@@ -165,7 +165,7 @@ async def get_admin_users(
 
     biz_res = await db.execute(select(Business))
     businesses = biz_res.scalars().all()
-    biz_map = {b.owner_id: b for b in businesses}
+    biz_map = {b.user_id: b for b in businesses}
 
     loc_res = await db.execute(select(Location))
     locations = loc_res.scalars().all()
@@ -229,18 +229,18 @@ async def get_admin_businesses(
 
     result = []
     for b in businesses:
-        owner = users.get(b.owner_id)
+        user = users.get(b.user_id)
         b_locs = [l for l in locations if l.business_id == b.id]
         b_loc_ids = [l.id for l in b_locs]
         b_revs = [r for r in reviews if r.location_id in b_loc_ids]
         b_avg = round(sum(r.rating for r in b_revs) / len(b_revs), 2) if b_revs else 5.0
-        b_pending = sum(1 for r in b_revs if str(r.owner_action).upper() == "PENDING")
+        b_pending = sum(1 for r in b_revs if str(r.user_action).upper() == "PENDING")
         b_neg = sum(1 for r in b_revs if r.rating <= 2)
 
         result.append({
             "id": b.id,
             "name": b.name,
-            "user": owner.full_name if owner else "Unknown",
+            "user": user.full_name if user else "Unknown",
             "category": b.category or "General",
             "city": b_locs[0].city if b_locs else "Mumbai",
             "locations_count": len(b_locs),
@@ -271,7 +271,7 @@ async def get_admin_locations(
         b = businesses.get(l.business_id)
         l_revs = [r for r in reviews if r.location_id == l.id]
         l_total = len(l_revs)
-        l_pending = sum(1 for r in l_revs if str(r.owner_action).upper() == "PENDING")
+        l_pending = sum(1 for r in l_revs if str(r.user_action).upper() == "PENDING")
         l_neg = sum(1 for r in l_revs if r.rating <= 2)
 
         result.append({
@@ -283,7 +283,7 @@ async def get_admin_locations(
             "replies_posted": sum(1 for r in l_revs if str(r.reply_status).lower() == "posted"),
             "pending_replies": l_pending,
             "negative_reviews": l_neg,
-            "auto_replies": sum(1 for r in l_revs if str(r.reply_status).lower() == "posted" and str(r.owner_action).upper() in {"YES", "EDIT"}),
+            "auto_replies": sum(1 for r in l_revs if str(r.reply_status).lower() == "posted" and str(r.user_action).upper() in {"YES", "EDIT"}),
             "status": l.status,
         })
     return result
@@ -309,7 +309,7 @@ async def get_admin_reviews(
             "author": r.reviewer_name,
             "rating": r.rating,
             "text": r.text,
-            "ownerAction": r.owner_action,
+            "userAction": r.user_action,
             "replyStatus": r.reply_status,
             "date": r.review_date or "Recently",
             "replyText": r.final_reply_text,

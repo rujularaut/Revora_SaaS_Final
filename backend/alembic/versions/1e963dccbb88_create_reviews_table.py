@@ -28,7 +28,7 @@ def upgrade() -> None:
     sa.Column('review_date', sa.String(length=100), nullable=False),
     sa.Column('sentiment', sa.String(length=50), nullable=False),
     sa.Column('ai_draft', sa.Text(), nullable=False),
-    sa.Column('owner_action', sa.String(length=50), nullable=False),
+    sa.Column('user_action', sa.String(length=50), nullable=False),
     sa.Column('reply_status', sa.String(length=50), nullable=False),
     sa.Column('final_reply_text', sa.Text(), nullable=True),
     sa.Column('location_id', sa.Integer(), nullable=False),

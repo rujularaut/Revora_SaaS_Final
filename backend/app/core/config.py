@@ -1,4 +1,4 @@
-from typing import List, Union
+from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import model_validator
 
@@ -16,9 +16,20 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
 
-    # Development portal account. Set these through environment variables before deployment.
+    # Development portal account
     ADMIN_EMAIL: str = "admin@revora.ai"
     ADMIN_PASSWORD: str = "RevoraAdmin123!"
+
+    # Frontend URL for password reset links & email redirection
+    FRONTEND_URL: str = "http://localhost:5173"
+
+    # SMTP Email Settings (Optional - leave empty for development console mode)
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USER: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    EMAILS_FROM_EMAIL: str = "no-reply@revora.ai"
+    EMAILS_FROM_NAME: str = "Revora AI"
 
     # CORS
     CORS_ORIGINS: List[str] = [

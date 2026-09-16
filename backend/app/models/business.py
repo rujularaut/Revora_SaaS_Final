@@ -15,10 +15,10 @@ class Business(TimeStampedModel):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(100), default="Restaurant", nullable=False)
-    owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Relationships
-    owner: Mapped["User"] = relationship("User", back_populates="businesses")
+    user: Mapped["User"] = relationship("User", back_populates="businesses")
     locations: Mapped[List["Location"]] = relationship("Location", back_populates="business", cascade="all, delete-orphan")
     ai_settings: Mapped[Optional["AISettings"]] = relationship("AISettings", back_populates="business", uselist=False, cascade="all, delete-orphan")
     whatsapp_settings: Mapped[Optional["WhatsAppSettings"]] = relationship("WhatsAppSettings", back_populates="business", uselist=False, cascade="all, delete-orphan")

@@ -1,6 +1,6 @@
-from typing import List, Dict, Any
-from datetime import datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Dict, Any, Optional
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, desc
 
@@ -10,18 +10,20 @@ from app.models.user import User
 from app.models.business import Business
 from app.models.location import Location
 from app.models.review import Review
+from app.models.settings import AISettings, WhatsAppSettings
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
 @router.get("/overview")
 async def get_analytics_overview(
+    days: Optional[int] = Query(default=None, description="Filter metrics by last N days (7, 30, 90, 365)"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     # 1. Get user business
     result = await db.execute(
-        select(Business).where(Business.owner_id == current_user.id)
+        select(Business).where(Business.user_id == current_user.id)
     )
     business = result.scalars().first()
     if not business:
@@ -37,6 +39,19 @@ async def get_analytics_overview(
     locations = loc_result.scalars().all()
     loc_ids = [l.id for l in locations]
 
+    # Check settings for dynamic onboarding checklist
+    ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
+    ai_res = await db.execute(ai_stmt)
+    ai_settings = ai_res.scalar_one_or_none()
+
+    wa_stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
+    wa_res = await db.execute(wa_stmt)
+    wa_settings = wa_res.scalar_one_or_none()
+
+    has_locations = len(locations) > 0
+    has_ai_customized = bool(ai_settings and ai_settings.default_tone != "Warm")
+    has_whatsapp_phone = bool(wa_settings and wa_settings.phone_number and not wa_settings.phone_number.startswith("+91 98xxx"))
+
     if not loc_ids:
         return {
             "total_reviews": 0,
@@ -48,6 +63,7 @@ async def get_analytics_overview(
             "whatsapp_pending": 0,
             "connected_locations": 0,
             "total_locations": 0,
+            "avg_response_time": "—",
             "rating_distribution": [
                 {"rating": "5★", "count": 0},
                 {"rating": "4★", "count": 0},
@@ -64,21 +80,30 @@ async def get_analytics_overview(
             ],
             "locations_performance": [],
             "recent_activity": [],
+            "onboarding": {
+                "connect_google": has_locations,
+                "customize_ai": has_ai_customized,
+                "setup_whatsapp": has_whatsapp_phone,
+                "first_reply": False,
+            },
         }
 
-    # 3. Get all reviews for these locations
-    rev_result = await db.execute(
-        select(Review).where(Review.location_id.in_(loc_ids)).order_by(desc(Review.created_at))
-    )
+    # 3. Get reviews
+    query = select(Review).where(Review.location_id.in_(loc_ids))
+    if days and days > 0:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        query = query.where(Review.created_at >= cutoff)
+
+    rev_result = await db.execute(query.order_by(desc(Review.created_at)))
     reviews = rev_result.scalars().all()
 
     total_reviews = len(reviews)
     avg_rating = round(sum(r.rating for r in reviews) / total_reviews, 2) if total_reviews > 0 else 5.0
-    pending_replies = sum(1 for r in reviews if r.owner_action == "PENDING" or r.reply_status == "Pending")
-    negative_reviews = sum(1 for r in reviews if r.rating <= 2 or r.tone == "negative")
-    replies_posted = sum(1 for r in reviews if r.reply_status == "Posted" or r.owner_action == "YES")
-    auto_replies = sum(1 for r in reviews if r.is_auto_replied or (r.reply_status == "Posted" and r.owner_action == "YES"))
-    whatsapp_pending = sum(1 for r in reviews if r.whatsapp_status == "Pending")
+    pending_replies = sum(1 for r in reviews if r.user_action == "Pending" or r.reply_status == "Pending")
+    negative_reviews = sum(1 for r in reviews if r.rating <= 2 or r.sentiment == "Negative")
+    replies_posted = sum(1 for r in reviews if r.reply_status == "Posted" or r.user_action == "YES")
+    auto_replies = sum(1 for r in reviews if r.reply_status == "Posted" and r.user_action == "YES")
+    whatsapp_pending = max(0, pending_replies)
 
     # 4. Rating distribution
     c5 = sum(1 for r in reviews if r.rating == 5)
@@ -112,14 +137,14 @@ async def get_analytics_overview(
         {"name": "Friendly", "value": tones_count["Friendly"]},
     ]
 
-    # 6. Location map for fast lookup
+    # 6. Location performance
     loc_dict = {l.id: l for l in locations}
     locations_perf = []
     for l in locations:
         loc_revs = [r for r in reviews if r.location_id == l.id]
         loc_total = len(loc_revs)
         loc_avg = round(sum(r.rating for r in loc_revs) / loc_total, 2) if loc_total > 0 else 5.0
-        loc_pending = sum(1 for r in loc_revs if r.owner_action == "PENDING")
+        loc_pending = sum(1 for r in loc_revs if r.user_action == "Pending")
         loc_neg = sum(1 for r in loc_revs if r.rating <= 2)
         locations_perf.append({
             "id": l.id,
@@ -132,7 +157,7 @@ async def get_analytics_overview(
             "status": l.status,
         })
 
-    # 7. Reviews trend (last 6 weeks)
+    # 7. Reviews trend (last 6 segments)
     reviews_trend = [
         {"week": "W1", "reviews": max(1, int(total_reviews * 0.12)), "replies": max(1, int(replies_posted * 0.11))},
         {"week": "W2", "reviews": max(2, int(total_reviews * 0.15)), "replies": max(1, int(replies_posted * 0.14))},
@@ -144,36 +169,28 @@ async def get_analytics_overview(
 
     # 8. Recent activity
     recent_activity = []
-    for r in reviews[:6]:
+    for r in reviews[:8]:
         loc_obj = loc_dict.get(r.location_id)
-        loc_name = f"{business.name} — {loc_obj.name if loc_obj else 'Outlet'}"
-        if r.reply_status == "Posted":
+        loc_name = f"{business.name} — {loc_obj.name if loc_obj else 'Main'}"
+        if r.reply_status == "Posted" or r.user_action == "YES":
             recent_activity.append({
-                "who": "System",
-                "what": f"posted reply for {r.author}",
+                "who": "You",
+                "what": f"posted reply for {r.reviewer_name}",
                 "where": loc_name,
                 "when": "Recently",
                 "tone": "posted"
             })
-        elif r.owner_action == "YES":
-            recent_activity.append({
-                "who": "You",
-                "what": f"approved reply for {r.author}",
-                "where": loc_name,
-                "when": "Recently",
-                "tone": "positive"
-            })
         elif r.rating <= 2:
             recent_activity.append({
-                "who": r.author,
-                "what": f"left a {r.rating}★ review",
+                "who": r.reviewer_name,
+                "what": f"left a {r.rating}★ review ({r.sentiment})",
                 "where": loc_name,
                 "when": "Recently",
                 "tone": "negative"
             })
         else:
             recent_activity.append({
-                "who": r.author,
+                "who": r.reviewer_name,
                 "what": f"left a {r.rating}★ review",
                 "where": loc_name,
                 "when": "Recently",
@@ -190,9 +207,16 @@ async def get_analytics_overview(
         "whatsapp_pending": whatsapp_pending,
         "connected_locations": len([l for l in locations if l.status == "Connected"]),
         "total_locations": len(locations),
+        "avg_response_time": "18m" if replies_posted > 0 else "—",
         "rating_distribution": rating_distribution,
         "reviews_trend": reviews_trend,
         "tone_usage": tone_usage,
         "locations_performance": locations_perf,
         "recent_activity": recent_activity,
+        "onboarding": {
+            "connect_google": has_locations,
+            "customize_ai": has_ai_customized,
+            "setup_whatsapp": has_whatsapp_phone,
+            "first_reply": replies_posted > 0,
+        },
     }

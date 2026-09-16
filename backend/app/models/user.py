@@ -1,6 +1,7 @@
 import enum
 from typing import Optional, List, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Enum as SQLEnum, ForeignKey
+from datetime import datetime
+from sqlalchemy import String, Boolean, Enum as SQLEnum, ForeignKey, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import TimeStampedModel
 
@@ -29,5 +30,11 @@ class User(TimeStampedModel):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
+    # Subscription & Billing fields
+    current_plan_slug: Mapped[Optional[str]] = mapped_column(String(50), default="starter", nullable=True)
+    billing_cycle: Mapped[Optional[str]] = mapped_column(String(20), default="monthly", nullable=True)
+    subscription_status: Mapped[Optional[str]] = mapped_column(String(50), default="trial", nullable=True)
+    subscription_renews_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Relationships
-    businesses: Mapped[List["Business"]] = relationship("Business", back_populates="owner", cascade="all, delete-orphan")
+    businesses: Mapped[List["Business"]] = relationship("Business", back_populates="user", cascade="all, delete-orphan")

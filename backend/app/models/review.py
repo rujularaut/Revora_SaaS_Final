@@ -19,7 +19,7 @@ class Review(TimeStampedModel):
     
     sentiment: Mapped[str] = mapped_column(String(50), default="Positive", nullable=False)  # Positive, Neutral, Negative
     ai_draft: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    owner_action: Mapped[str] = mapped_column(String(50), default="Pending", nullable=False)  # Pending, YES, EDIT, SKIP
+    user_action: Mapped[str] = mapped_column(String(50), default="Pending", nullable=False)  # Pending, YES, EDIT, SKIP
     reply_status: Mapped[str] = mapped_column(String(50), default="Waiting", nullable=False)  # Waiting, Posted, Pending, Skipped, Failed
     final_reply_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 

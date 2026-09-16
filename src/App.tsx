@@ -4,6 +4,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/lib/auth";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import NotFound from "./pages/NotFound.tsx";
 
 import MarketingLayout from "@/components/marketing/MarketingLayout";
@@ -17,21 +18,22 @@ import Contact from "@/pages/marketing/Contact";
 import Login from "@/pages/auth/Login";
 import Signup from "@/pages/auth/Signup";
 import ForgotPassword from "@/pages/auth/ForgotPassword";
+import ResetPassword from "@/pages/auth/ResetPassword";
 import AdminLogin from "@/pages/auth/AdminLogin";
 
-import OwnerLayout from "@/pages/owner/OwnerLayout";
-import Overview from "@/pages/owner/Overview";
-import Reviews from "@/pages/owner/Reviews";
-import Locations from "@/pages/owner/Locations";
-import AIReplies from "@/pages/owner/AIReplies";
-import Alerts from "@/pages/owner/Alerts";
-import GoogleProfile from "@/pages/owner/GoogleProfile";
-import WhatsAppSettings from "@/pages/owner/WhatsAppSettings";
-import Analytics from "@/pages/owner/Analytics";
-import Billing from "@/pages/owner/Billing";
-import Offers from "@/pages/owner/Offers";
-import Settings from "@/pages/owner/Settings";
-import Support from "@/pages/owner/Support";
+import UserLayout from "@/pages/user/UserLayout";
+import Overview from "@/pages/user/Overview";
+import Reviews from "@/pages/user/Reviews";
+import Locations from "@/pages/user/Locations";
+import AIReplies from "@/pages/user/AIReplies";
+import Alerts from "@/pages/user/Alerts";
+import GoogleProfile from "@/pages/user/GoogleProfile";
+import WhatsAppSettings from "@/pages/user/WhatsAppSettings";
+import Analytics from "@/pages/user/Analytics";
+import Billing from "@/pages/user/Billing";
+import Offers from "@/pages/user/Offers";
+import Settings from "@/pages/user/Settings";
+import Support from "@/pages/user/Support";
 
 import AdminLayout from "@/pages/admin/AdminLayout";
 import AdminOverview from "@/pages/admin/AdminOverview";
@@ -61,12 +63,57 @@ const App = () => (
               <Route path="/contact" element={<Contact />} />
             </Route>
 
-            <Route path="/login" element={<Login />} />
-            <Route path="/signup" element={<Signup />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
-            <Route path="/admin/login" element={<AdminLogin />} />
+            {/* Public-only routes (redirect to /app or /admin if logged in) */}
+            <Route
+              path="/login"
+              element={
+                <ProtectedRoute publicOnly>
+                  <Login />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/signup"
+              element={
+                <ProtectedRoute publicOnly>
+                  <Signup />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/forgot-password"
+              element={
+                <ProtectedRoute publicOnly>
+                  <ForgotPassword />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/reset-password"
+              element={
+                <ProtectedRoute publicOnly>
+                  <ResetPassword />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/login"
+              element={
+                <ProtectedRoute publicOnly>
+                  <AdminLogin />
+                </ProtectedRoute>
+              }
+            />
 
-            <Route path="/app" element={<OwnerLayout />}>
+            {/* Protected User Dashboard Routes */}
+            <Route
+              path="/app"
+              element={
+                <ProtectedRoute allowedRoles={["user", "admin"]}>
+                  <UserLayout />
+                </ProtectedRoute>
+              }
+            >
               <Route index element={<Overview />} />
               <Route path="reviews" element={<Reviews />} />
               <Route path="locations" element={<Locations />} />
@@ -81,7 +128,15 @@ const App = () => (
               <Route path="support" element={<Support />} />
             </Route>
 
-            <Route path="/admin" element={<AdminLayout />}>
+            {/* Protected Admin Routes */}
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <AdminLayout />
+                </ProtectedRoute>
+              }
+            >
               <Route index element={<AdminOverview />} />
               <Route path="users" element={<AdminUsers />} />
               <Route path="businesses" element={<AdminBusinesses />} />
