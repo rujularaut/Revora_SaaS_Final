@@ -7,6 +7,8 @@ from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.ai import generate_ai_reply
+from app.core.whatsapp import send_whatsapp_alert
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
@@ -131,18 +133,17 @@ async def create_review(
     ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
     ai_res = await db.execute(ai_stmt)
     ai_settings = ai_res.scalar_one_or_none()
-    tone = (ai_settings.default_tone if ai_settings else "Warm").lower()
+    tone = ai_settings.default_tone if ai_settings else "Professional"
 
-    # Generate dynamic initial AI draft
-    biz_name = business.name
-    if req.rating <= 2:
-        ai_draft = f"Dear {req.reviewer_name}, thank you for your feedback. We sincerely apologize that your experience did not meet expectations at {biz_name}. Our management is actively reviewing this."
-    elif "casual" in tone:
-        ai_draft = f"Thanks a lot for the review, {req.reviewer_name}! 😊 We loved having you at {biz_name}. See you again soon!"
-    elif "formal" in tone or "professional" in tone:
-        ai_draft = f"Thank you for your review, {req.reviewer_name}. The {biz_name} team appreciates your patronage and looks forward to your next visit."
-    else:
-        ai_draft = f"Hi {req.reviewer_name}, thank you so much for your review! We are delighted you enjoyed your time with us at {biz_name}."
+    # Generate dynamic initial AI draft using plug-and-play AI engine
+    ai_result = await generate_ai_reply(
+        review_text=req.text or "",
+        rating=req.rating,
+        customer_name=req.reviewer_name,
+        tone=tone,
+        business_name=business.name
+    )
+    ai_draft = ai_result["reply"]
 
     initials = "".join([part[0].upper() for part in req.reviewer_name.split()[:2]]) or "CU"
 
@@ -173,6 +174,20 @@ async def create_review(
         location.pending_replies += 1
     if req.rating <= 2:
         location.negative_reviews += 1
+        # Dispatch instant WhatsApp alert to business phone/user phone
+        target_phone = current_user.phone or "+919876543210"
+        alert_msg = (
+            f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
+            f"Location: {location.name}\n"
+            f"Customer: {req.reviewer_name}\n"
+            f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
+            f"Review: \"{req.text or 'No review text'}\"\n"
+            f"Suggested AI Draft: {ai_draft}"
+        )
+        try:
+            await send_whatsapp_alert(recipient_phone=target_phone, message_body=alert_msg)
+        except Exception as err:
+            pass
 
     await db.commit()
     await db.refresh(review)
@@ -287,19 +302,16 @@ async def regenerate_ai_reply(
     ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
     ai_res = await db.execute(ai_stmt)
     ai_settings = ai_res.scalar_one_or_none()
-    tone = (ai_settings.default_tone if ai_settings else "Warm").lower()
-    biz_name = business.name
+    tone = ai_settings.default_tone if ai_settings else "Professional"
 
-    if review.rating <= 2:
-        new_draft = f"Dear {review.reviewer_name}, thank you for your feedback. We regret that we did not meet our high standards during your visit to {biz_name}. Our management team is reviewing this with our staff."
-    elif tone == "casual":
-        new_draft = f"Thanks so much for the stellar review, {review.reviewer_name}! 🌟 The entire {biz_name} crew loved having you over. See you again super soon!"
-    elif tone == "formal" or tone == "professional":
-        new_draft = f"We express our gratitude to {review.reviewer_name} for sharing your valued experience at {biz_name}. We remain committed to your complete satisfaction."
-    else:
-        new_draft = f"Thank you so much, {review.reviewer_name}! We are thrilled you had such a great time with us at {biz_name}. We look forward to seeing you again!"
-
-    review.ai_draft = new_draft
+    ai_result = await generate_ai_reply(
+        review_text=review.text or "",
+        rating=review.rating,
+        customer_name=review.reviewer_name,
+        tone=tone,
+        business_name=business.name
+    )
+    review.ai_draft = ai_result["reply"]
     await db.commit()
     await db.refresh(review)
 

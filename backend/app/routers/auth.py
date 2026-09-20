@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -174,7 +174,11 @@ async def get_me(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/forgot-password")
-async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db)
+):
     """
     Generate a password reset token for valid user email.
     """
@@ -195,7 +199,14 @@ async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends
         expires_delta=timedelta(minutes=30),
     )
 
-    reset_url = f"{settings.FRONTEND_URL}/#/reset-password?token={reset_token}"
+    # Dynamically select frontend origin from request or env settings
+    origin = request.headers.get("origin") or request.headers.get("referer")
+    if origin and "http" in origin:
+        base_url = origin.rstrip("/").split("#")[0].rstrip("/")
+    else:
+        base_url = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
+
+    reset_url = f"{base_url}/#/reset-password?token={reset_token}"
     send_password_reset_email(
         to_email=user.email,
         full_name=user.full_name,

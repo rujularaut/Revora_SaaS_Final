@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     EMAILS_FROM_EMAIL: str = "no-reply@revora.ai"
     EMAILS_FROM_NAME: str = "Revora AI"
 
+    # Plug-and-Play API Keys (Optional - dynamic fallbacks applied if omitted)
+    OPENAI_API_KEY: Optional[str] = None
+    TWILIO_ACCOUNT_SID: Optional[str] = None
+    TWILIO_AUTH_TOKEN: Optional[str] = None
+    TWILIO_WHATSAPP_NUMBER: Optional[str] = None
+    STRIPE_SECRET_KEY: Optional[str] = None
+    STRIPE_WEBHOOK_SECRET: Optional[str] = None
+
     # CORS
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",

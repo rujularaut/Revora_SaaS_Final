@@ -8,6 +8,7 @@ from app.models.review import Review
 from app.models.admin import Plan, Coupon
 from app.models.support import SupportTicket
 from app.models.billing import Invoice
+from app.models.offer import Offer
 
 __all__ = [
     "Base",
@@ -23,4 +24,5 @@ __all__ = [
     "Coupon",
     "SupportTicket",
     "Invoice",
+    "Offer",
 ]

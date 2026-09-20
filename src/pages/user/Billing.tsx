@@ -377,6 +377,7 @@ export default function Billing() {
                   <th className="py-2.5 font-medium">Amount</th>
                   <th className="py-2.5 font-medium">Method</th>
                   <th className="py-2.5 font-medium">Status</th>
+                  <th className="py-2.5 font-medium text-right">Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -392,6 +393,16 @@ export default function Billing() {
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 font-medium text-[11px]">
                         {inv.status}
                       </span>
+                    </td>
+                    <td className="py-3 text-right">
+                      <a
+                        href={`http://localhost:8000/api/v1/billing/invoices/${inv.id}/pdf`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-primary hover:underline font-semibold text-[11px]"
+                      >
+                        Receipt <ArrowUpRight className="size-3" />
+                      </a>
                     </td>
                   </tr>
                 ))}

@@ -21,7 +21,7 @@ export class ApiRequestError extends Error {
 }
 
 export async function apiClient<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const token = localStorage.getItem("revora_token");
+  const token = localStorage.getItem("revora_token") || sessionStorage.getItem("revora_token");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
@@ -40,18 +40,39 @@ export async function apiClient<T>(endpoint: string, options: RequestOptions = {
     config.body = JSON.stringify(options.data);
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+  } catch (err: any) {
+    throw new ApiRequestError(
+      {
+        detail: "Unable to connect to Revora backend API server. Please verify the backend is running.",
+        code: "NETWORK_UNREACHABLE",
+      },
+      0
+    );
+  }
+
+  if (response.status === 401 && !endpoint.includes("/auth/login")) {
+    localStorage.removeItem("revora_token");
+    localStorage.removeItem("revora_user");
+    sessionStorage.removeItem("revora_token");
+    sessionStorage.removeItem("revora_user");
+  }
 
   if (!response.ok) {
     const errorData: ApiError = await response.json().catch(() => ({
-      detail: "An unexpected error occurred",
-      code: "NETWORK_ERROR",
+      detail: `Request failed with status ${response.status}`,
+      code: "REQUEST_ERROR",
     }));
-    throw new ApiRequestError({
-      detail: errorData.detail || `Request failed with status ${response.status}`,
-      code: errorData.code || "REQUEST_ERROR",
-      fields: errorData.fields,
-    }, response.status);
+    throw new ApiRequestError(
+      {
+        detail: errorData.detail || `Request failed with status ${response.status}`,
+        code: errorData.code || "REQUEST_ERROR",
+        fields: errorData.fields,
+      },
+      response.status
+    );
   }
 
   if (response.status === 204) {

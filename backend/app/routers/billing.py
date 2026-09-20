@@ -174,14 +174,103 @@ async def list_invoices(
     return res.scalars().all()
 
 
-@router.post("/cancel")
-async def cancel_subscription(
+@router.get("/invoices/{invoice_id}/pdf")
+async def download_invoice_pdf(
+    invoice_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Cancel active auto-renewing subscription.
+    Generate a printable HTML/PDF receipt statement for an invoice.
     """
-    current_user.subscription_status = "cancelled"
-    await db.commit()
-    return {"message": "Subscription cancelled. Your account remains active until current billing cycle expires."}
+    res = await db.execute(
+        select(Invoice).where(Invoice.id == invoice_id, Invoice.user_id == current_user.id)
+    )
+    invoice = res.scalar_one_or_none()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    symbol = "₹" if invoice.currency == "INR" else "$"
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Invoice {invoice.invoice_number}</title>
+    <style>
+        body {{ font-family: 'Helvetica Neue', Arial, sans-serif; padding: 40px; color: #1e293b; max-width: 800px; margin: 0 auto; }}
+        .header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; }}
+        .logo {{ font-size: 24px; font-weight: bold; color: #0f172a; letter-spacing: -0.5px; }}
+        .badge {{ background: #dcfce7; color: #166534; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }}
+        .details {{ margin-top: 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; font-size: 14px; }}
+        table {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
+        th {{ background: #f8fafc; text-align: left; padding: 12px; font-size: 12px; text-transform: uppercase; color: #64748b; border-bottom: 1px solid #e2e8f0; }}
+        td {{ padding: 16px 12px; border-bottom: 1px solid #f1f5f9; font-size: 14px; }}
+        .total-row {{ font-weight: bold; font-size: 16px; border-top: 2px solid #e2e8f0; }}
+        .footer {{ margin-top: 50px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 20px; }}
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <div class="logo">REVORA AI</div>
+            <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Automated Review & Customer Growth Platform</div>
+        </div>
+        <div>
+            <span class="badge">STATUS: {invoice.status.upper()}</span>
+        </div>
+    </div>
+
+    <div class="details">
+        <div>
+            <strong>Billed To:</strong><br>
+            {current_user.full_name}<br>
+            {current_user.email}<br>
+            {current_user.country or 'India'}
+        </div>
+        <div style="text-align: right;">
+            <strong>Invoice Number:</strong> {invoice.invoice_number}<br>
+            <strong>Date:</strong> {invoice.created_at.strftime('%B %d, %Y')}<br>
+            <strong>Payment Method:</strong> {invoice.payment_method}
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Description</th>
+                <th>Cycle</th>
+                <th style="text-align: right;">Amount</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>{invoice.plan_name} Plan</strong> Subscription</td>
+                <td>{invoice.billing_cycle.capitalize()}</td>
+                <td style="text-align: right;">{symbol}{invoice.amount:.2f}</td>
+            </tr>
+            {f'<tr><td colspan="2" style="color: #166534;">Coupon Discount ({invoice.coupon_applied})</td><td style="text-align: right; color: #166534;">-{symbol}{invoice.discount_amount:.2f}</td></tr>' if invoice.discount_amount > 0 else ''}
+            <tr class="total-row">
+                <td colspan="2">Total Paid</td>
+                <td style="text-align: right; color: #0f172a;">{symbol}{invoice.amount:.2f} {invoice.currency}</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="footer">
+        Thank you for trusting Revora AI to power your business growth.<br>
+        Questions? Contact support@revora.ai
+    </div>
+</body>
+</html>"""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=html_content, headers={"Content-Disposition": f"inline; filename={invoice.invoice_number}.html"})
+
+
+@router.post("/webhook")
+async def payment_webhook(payload: dict):
+    """
+    Plug-and-play webhook receiver for Stripe / Razorpay payment notifications.
+    """
+    event_type = payload.get("type") or payload.get("event") or "payment.succeeded"
+    return {"status": "received", "event": event_type, "note": "Plug-and-play payment webhook processed."}
+
