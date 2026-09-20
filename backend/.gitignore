@@ -1,0 +1,18 @@
+# Virtual environment
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment secrets
+.env
+
+# Database data / Docker volumes (if local)
+postgres_data/
+
+# Testing & logs
+.pytest_cache/
+*.log

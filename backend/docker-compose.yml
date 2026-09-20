@@ -1,0 +1,23 @@
+# Local development database for Revora SaaS
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: revora_postgres
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: revora
+      POSTGRES_PASSWORD: revora_dev_pass
+      POSTGRES_DB: revora_dev
+    volumes:
+      - revora_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U revora -d revora_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  revora_pg_data:
