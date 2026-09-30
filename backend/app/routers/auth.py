@@ -5,8 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+import random
 from app.core.config import settings
 from app.core.email import send_password_reset_email
+from app.core.whatsapp import send_whatsapp_alert
 from app.core.database import get_db
 from app.core.security import get_password_hash, verify_password, create_access_token, decode_access_token
 from app.models.user import User, UserRole
@@ -20,10 +22,16 @@ from app.schemas.auth import (
     UpdateProfileRequest,
     TokenResponse,
     UserResponse,
+    SendOTPRequest,
+    VerifyOTPRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+
+# In-memory OTP Cache (phone -> {"otp": "123456", "expires_at": datetime})
+OTP_CACHE = {}
+
 
 
 async def get_current_user(
@@ -78,6 +86,71 @@ def build_user_response(user: User) -> UserResponse:
     )
 
 
+@router.post("/send-otp")
+async def send_otp(req: SendOTPRequest):
+    """
+    Generate a 6-digit OTP code, send it via WhatsApp/SMS to the user's phone, and store in cache.
+    """
+    phone = req.phone.strip()
+    if not phone:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Phone number is required")
+
+    otp_code = str(random.randint(100000, 999999))
+    expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+    OTP_CACHE[phone] = {"otp": otp_code, "expires_at": expires}
+
+    # Dispatch via Twilio WhatsApp / SMS
+    msg_body = f"🔐 Your Revora AI verification OTP is: {otp_code}. Valid for 10 minutes. Do not share this code."
+    wa_result = await send_whatsapp_alert(phone, msg_body)
+
+    if wa_result.get("status") == "error":
+        return {
+            "status": "warning",
+            "message": f"OTP generated! (Twilio Note: {wa_result.get('detail')})",
+            "provider": "twilio_error_fallback",
+            "otp_demo": otp_code,
+            "detail": wa_result.get("detail")
+        }
+
+    return {
+        "status": "success",
+        "message": f"OTP sent to {phone} via WhatsApp!",
+        "provider": wa_result.get("provider"),
+        "otp_demo": otp_code,
+        "detail": wa_result.get("detail")
+    }
+
+
+
+
+@router.post("/verify-otp")
+async def verify_otp(req: VerifyOTPRequest):
+    """
+    Verify the entered OTP against stored phone cache.
+    """
+    phone = req.phone.strip()
+    entered_otp = req.otp.strip()
+
+    cached = OTP_CACHE.get(phone)
+    if not cached:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No OTP found for this phone number. Please request a new OTP.")
+
+    if datetime.now(timezone.utc) > cached["expires_at"]:
+        OTP_CACHE.pop(phone, None)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP has expired. Please request a new OTP.")
+
+    if cached["otp"] != entered_otp:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP code. Please check and try again.")
+
+    # Mark as verified
+    OTP_CACHE[phone]["verified"] = True
+
+    return {
+        "verified": True,
+        "message": "Phone number verified successfully!"
+    }
+
+
 @router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def signup(req: UserSignupRequest, db: AsyncSession = Depends(get_db)):
     """
@@ -119,7 +192,31 @@ async def signup(req: UserSignupRequest, db: AsyncSession = Depends(get_db)):
         user_id=new_user.id,
     )
     db.add(new_business)
+    await db.flush()
+
+    # Create default primary Location for business
+    from app.models.location import Location
+    default_location = Location(
+        name="Main Outlet",
+        address="Primary Business Address",
+        city="Central City",
+        country=req.country or "India",
+        business_id=new_business.id,
+    )
+    db.add(default_location)
+
+    # Create WhatsApp Settings with verified user phone number
+    from app.models.settings import WhatsAppSettings
+    wa_settings = WhatsAppSettings(
+        business_id=new_business.id,
+        phone_number=req.phone,
+        channel="WhatsApp",
+        frequency="Instant",
+    )
+    db.add(wa_settings)
     await db.commit()
+
+
 
     # Reload user with relationships
     stmt = select(User).where(User.id == new_user.id).options(selectinload(User.businesses))
@@ -288,7 +385,20 @@ async def update_profile(
     if req.full_name is not None:
         current_user.full_name = req.full_name.strip()
     if req.phone is not None:
-        current_user.phone = req.phone.strip() if req.phone.strip() else None
+        new_phone = req.phone.strip() if req.phone.strip() else None
+        current_user.phone = new_phone
+        # Sync with business WhatsAppSettings
+        if current_user.businesses and new_phone:
+            biz_id = current_user.businesses[0].id
+            from app.models.settings import WhatsAppSettings
+            wa_stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == biz_id)
+            wa_res = await db.execute(wa_stmt)
+            wa_settings = wa_res.scalar_one_or_none()
+            if wa_settings:
+                wa_settings.phone_number = new_phone
+            else:
+                db.add(WhatsAppSettings(business_id=biz_id, phone_number=new_phone))
+
     if req.country is not None:
         current_user.country = req.country.strip()
 
@@ -300,6 +410,7 @@ async def update_profile(
     reloaded_user = res.scalar_one()
 
     return build_user_response(reloaded_user)
+
 
 
 @router.delete("/account")

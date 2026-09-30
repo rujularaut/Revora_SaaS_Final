@@ -13,9 +13,9 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(true);
 
-  // If already logged in, redirect
-  if (token) {
-    if (user?.role === "admin") {
+  // If already logged in, redirect properly once user profile is loaded
+  if (token && user) {
+    if (user.role === "admin") {
       return <Navigate to="/admin" replace />;
     }
     return <Navigate to="/app" replace />;

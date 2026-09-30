@@ -3,8 +3,9 @@ import { Link, useNavigate, Navigate } from "react-router-dom";
 import { AuthShell, Field } from "@/components/auth/AuthShell";
 import { useAuth } from "@/lib/auth";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
+import { apiClient } from "@/lib/api";
 import { toast } from "sonner";
-import { Loader2, Check, X, ShieldCheck } from "lucide-react";
+import { Loader2, Check, X, ShieldCheck, PhoneCall, CheckCircle2, MessageSquare } from "lucide-react";
 
 const categories = ["Restaurant", "Salon", "Clinic", "Gym", "Coaching Class", "Hotel", "Local Store", "Other"];
 
@@ -14,9 +15,16 @@ export default function Signup() {
   const [loading, setLoading] = useState(false);
   const [agreedTerms, setAgreedTerms] = useState(false);
 
+  // OTP State
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [isVerified, setIsVerified] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+
   const [form, setForm] = useState({
     fullName: "",
-    phone: "",
+    phone: "+91 ",
     email: "",
     country: "India",
     businessName: "",
@@ -25,9 +33,9 @@ export default function Signup() {
     confirmPassword: "",
   });
 
-  // If already logged in, redirect
-  if (token) {
-    if (user?.role === "admin") {
+  // If already logged in, redirect properly once user profile is loaded
+  if (token && user) {
+    if (user.role === "admin") {
       return <Navigate to="/admin" replace />;
     }
     return <Navigate to="/app" replace />;
@@ -68,12 +76,14 @@ export default function Signup() {
     const selectedCountryName = e.target.value;
     const countryConfig = getCountryByName(selectedCountryName);
     
-    // Auto-update phone prefix if phone is empty or only had old prefix
+    setIsVerified(false);
+    setOtpSent(false);
+
     setForm((prev) => {
-      let updatedPhone = prev.phone;
-      if (!prev.phone || /^\+\d{1,4}\s?$/.test(prev.phone)) {
-        updatedPhone = `${countryConfig.dialCode} `;
-      }
+      // Extract subscriber digits if user already typed digits after dial code
+      const rawDigits = prev.phone.replace(/^\+\d{1,4}\s?/, "").trim();
+      const updatedPhone = rawDigits ? `${countryConfig.dialCode} ${rawDigits}` : `${countryConfig.dialCode} `;
+
       return {
         ...prev,
         country: selectedCountryName,
@@ -83,7 +93,59 @@ export default function Signup() {
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    if (e.target.name === "phone") {
+      setIsVerified(false);
+    }
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  };
+
+  const handleSendOTP = async () => {
+    if (!form.phone.trim() || form.phone.trim().length < 7) {
+      toast.error("Please enter a valid phone number with dial code first.");
+      return;
+    }
+    setSendingOtp(true);
+    try {
+      const res = await apiClient<any>("/auth/send-otp", {
+        method: "POST",
+        data: { phone: form.phone.trim() },
+      });
+      setOtpSent(true);
+      if (res.provider === "twilio_error_fallback") {
+        toast.warning(res.detail || "Twilio session expired. Use OTP code below.", { duration: 8000 });
+      } else if (res.provider === "simulator_fallback") {
+        toast.warning("Twilio credentials missing. Using testing mode.", { duration: 6000 });
+      } else {
+        toast.success(res.message || `OTP dispatched to ${form.phone} via Twilio WhatsApp!`);
+      }
+      if (res.otp_demo) {
+        toast.info(`🔐 Verification OTP Code: ${res.otp_demo}`, { duration: 15000 });
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to send OTP. Please check your phone number.");
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleVerifyOTP = async () => {
+    if (!otpCode.trim() || otpCode.trim().length < 4) {
+      toast.error("Please enter the 6-digit OTP code.");
+      return;
+    }
+    setVerifyingOtp(true);
+    try {
+      await apiClient("/auth/verify-otp", {
+        method: "POST",
+        data: { phone: form.phone.trim(), otp: otpCode.trim() },
+      });
+      setIsVerified(true);
+      toast.success("Phone number verified successfully! ✓");
+    } catch (err: any) {
+      toast.error(err.message || "Invalid OTP code. Please check and try again.");
+    } finally {
+      setVerifyingOtp(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -92,6 +154,11 @@ export default function Signup() {
     // Validations
     if (!form.fullName.trim() || !form.email.trim() || !form.password || !form.businessName.trim()) {
       toast.error("Please fill in all required fields.");
+      return;
+    }
+
+    if (!isVerified) {
+      toast.error("Please verify your phone number via OTP before completing signup.");
       return;
     }
 
@@ -129,7 +196,7 @@ export default function Signup() {
         businessCategory: form.businessCategory,
       });
 
-      toast.success("Account created successfully! Welcome to Revora.");
+      toast.success("Account created & phone verified! Welcome to Revora.");
       navigate("/app");
     } catch (err: any) {
       toast.error(err.message || "Failed to create account. Please try again.");
@@ -141,7 +208,7 @@ export default function Signup() {
   return (
     <AuthShell
       title="Start your trial"
-      subtitle="14 days free. No credit card required."
+      subtitle="14 days free. Instant WhatsApp review alerts enabled."
       footer={
         <>
           Already have an account?{" "}
@@ -152,37 +219,18 @@ export default function Signup() {
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Field
-            label="Full name *"
-            name="fullName"
-            value={form.fullName}
-            onChange={handleChange}
-            placeholder="Aarav Mehta"
-            required
-          />
-          <Field
-            label="Phone"
-            name="phone"
-            value={form.phone}
-            onChange={handleChange}
-            placeholder="+91 98xxx 12345"
-          />
-        </div>
-
         <Field
-          label="Email *"
-          type="email"
-          name="email"
-          value={form.email}
+          label="Full name *"
+          name="fullName"
+          value={form.fullName}
           onChange={handleChange}
-          placeholder="you@business.com"
+          placeholder="Aarav Mehta"
           required
         />
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-sm font-medium">Country *</label>
+            <label className="text-sm font-medium">Select Country *</label>
             <select
               name="country"
               value={form.country}
@@ -196,6 +244,82 @@ export default function Signup() {
               ))}
             </select>
           </div>
+
+          <div>
+            <label className="text-sm font-medium flex items-center justify-between">
+              <span>WhatsApp Number *</span>
+              {isVerified && (
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="size-3.5" /> Verified
+                </span>
+              )}
+            </label>
+            <div className="mt-1.5 flex gap-2">
+              <input
+                type="text"
+                name="phone"
+                value={form.phone}
+                onChange={handleChange}
+                disabled={isVerified}
+                placeholder="+91 9876543210"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60 font-mono"
+              />
+              {!isVerified && (
+                <button
+                  type="button"
+                  onClick={handleSendOTP}
+                  disabled={sendingOtp}
+                  className="shrink-0 rounded-lg bg-emerald-600 text-white px-3 py-2 text-xs font-semibold hover:bg-emerald-700 transition flex items-center gap-1 disabled:opacity-50"
+                >
+                  {sendingOtp ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />}
+                  <span>{otpSent ? "Resend" : "Send OTP"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Real-Time OTP Verification Input Box */}
+        {otpSent && !isVerified && (
+          <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                <PhoneCall className="size-3.5" /> Enter 6-Digit OTP sent via WhatsApp/SMS
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                maxLength={6}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)}
+                placeholder="123456"
+                className="w-full rounded-lg border border-emerald-500/40 bg-background px-3 py-2 text-center text-base tracking-widest font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={handleVerifyOTP}
+                disabled={verifyingOtp}
+                className="shrink-0 rounded-lg bg-emerald-600 text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-700 transition flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {verifyingOtp && <Loader2 className="size-3.5 animate-spin" />}
+                <span>Verify OTP</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <Field
+          label="Email *"
+          type="email"
+          name="email"
+          value={form.email}
+          onChange={handleChange}
+          placeholder="you@business.com"
+          required
+        />
+
+        <div className="grid grid-cols-2 gap-3">
           <Field
             label="Business name *"
             name="businessName"
@@ -204,22 +328,21 @@ export default function Signup() {
             placeholder="Glow Salon"
             required
           />
-        </div>
-
-        <div>
-          <label className="text-sm font-medium">Business category</label>
-          <select
-            name="businessCategory"
-            value={form.businessCategory}
-            onChange={handleChange}
-            className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <div>
+            <label className="text-sm font-medium">Business category</label>
+            <select
+              name="businessCategory"
+              value={form.businessCategory}
+              onChange={handleChange}
+              className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">

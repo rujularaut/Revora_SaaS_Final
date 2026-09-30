@@ -25,6 +25,7 @@ class WhatsAppSettingsUpdate(BaseModel):
     phone_number: Optional[str] = None
     channel: Optional[str] = None
     frequency: Optional[str] = None
+    alert_template: Optional[str] = None
 
 
 class WhatsAppSettingsResponse(BaseModel):
@@ -33,6 +34,7 @@ class WhatsAppSettingsResponse(BaseModel):
     phone_number: Optional[str] = None
     channel: str
     frequency: str
+    alert_template: Optional[str] = None
 
     class Config:
         from_attributes = True

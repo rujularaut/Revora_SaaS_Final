@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
-import { MessageCircle, Send, Loader2, CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
+import { MessageCircle, Send, Loader2, ShieldCheck, FileText } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
@@ -10,6 +10,9 @@ export default function WhatsAppSettings() {
   const [phone, setPhone] = useState(user?.phone || "+91 98765 43210");
   const [frequency, setFrequency] = useState("Instant");
   const [channel, setChannel] = useState("WhatsApp");
+  const [alertTemplate, setAlertTemplate] = useState(
+    "🚨 REVORA URGENT REVIEW ALERT 🚨\nLocation: {location}\nCustomer: {customer}\nRating: {rating}/5 stars\nReview: \"{review_text}\"\nSuggested AI Draft: {ai_reply}"
+  );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
@@ -23,6 +26,7 @@ export default function WhatsAppSettings() {
           if (data.phone_number) setPhone(data.phone_number);
           if (data.frequency) setFrequency(data.frequency);
           if (data.channel) setChannel(data.channel);
+          if (data.alert_template) setAlertTemplate(data.alert_template);
         }
       } catch (err: any) {
         toast.error(err.message || "Failed to load WhatsApp settings");
@@ -47,9 +51,10 @@ export default function WhatsAppSettings() {
           phone_number: phone,
           channel,
           frequency,
+          alert_template: alertTemplate,
         },
       });
-      toast.success("WhatsApp alert preferences updated in database!");
+      toast.success("WhatsApp alert preferences & custom template saved!");
     } catch (err: any) {
       toast.error(err.message || "Failed to save WhatsApp settings");
     } finally {
@@ -69,7 +74,12 @@ export default function WhatsAppSettings() {
         method: "POST",
         data: {
           phone_number: phone,
-          sample_text: "🌟 [Revora Alert] 5-Star Review received from Eleanor Vance: 'Exceptional service!'. Reply YES to publish draft.",
+          sample_text: alertTemplate
+            .replace("{location}", "Main Branch")
+            .replace("{customer}", "Eleanor Vance")
+            .replace("{rating}", "5")
+            .replace("{review_text}", "Exceptional service!")
+            .replace("{ai_reply}", "Thank you so much for your kind words, Eleanor!"),
         },
       });
       toast.success(res.message || `Test alert sent to ${phone}!`);
@@ -84,14 +94,14 @@ export default function WhatsAppSettings() {
     <>
       <PageHeader
         title="WhatsApp Alerts & 1-Click YES"
-        subtitle="Receive instant notifications on WhatsApp with one-tap approval actions (YES / EDIT / SKIP)."
+        subtitle="Receive instant notifications on WhatsApp with custom message templates and one-tap approval actions (YES / EDIT / SKIP)."
       />
 
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="card-soft p-6 space-y-5 border border-border/80">
           <div>
             <label className="text-xs font-semibold text-muted-foreground">
-              Primary Approval Phone Number (WhatsApp Enabled)
+              Primary Alert Phone Number (WhatsApp Enabled)
             </label>
             <input
               type="text"
@@ -136,6 +146,23 @@ export default function WhatsAppSettings() {
             </select>
           </div>
 
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                <FileText className="size-3.5 text-primary" /> Customizable Alert Message Template
+              </label>
+            </div>
+            <textarea
+              rows={4}
+              value={alertTemplate}
+              onChange={(e) => setAlertTemplate(e.target.value)}
+              className="w-full rounded-xl border border-input bg-background p-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary font-mono text-foreground"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Dynamic placeholders: <code className="bg-muted px-1 rounded text-primary font-mono">{`{location}`}</code>, <code className="bg-muted px-1 rounded text-primary font-mono">{`{customer}`}</code>, <code className="bg-muted px-1 rounded text-primary font-mono">{`{rating}`}</code>, <code className="bg-muted px-1 rounded text-primary font-mono">{`{review_text}`}</code>, <code className="bg-muted px-1 rounded text-primary font-mono">{`{ai_reply}`}</code>.
+            </p>
+          </div>
+
           <div className="flex items-center gap-2 pt-2 border-t border-border/60">
             <button
               type="button"
@@ -162,9 +189,9 @@ export default function WhatsAppSettings() {
         <div className="card-soft p-6 border border-border/80 flex flex-col justify-between">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 mb-3 flex items-center gap-1.5">
-              <MessageCircle className="size-4" /> Live WhatsApp Alert Experience
+              <MessageCircle className="size-4" /> Customized Alert Preview
             </div>
-            
+
             <div className="rounded-3xl bg-[#efeae2] dark:bg-zinc-900 border border-border/80 p-4 max-w-sm ml-auto text-xs space-y-2 shadow-md">
               <div className="flex items-center justify-between pb-2 border-b border-zinc-300 dark:border-zinc-800">
                 <div className="flex items-center gap-2">
@@ -179,22 +206,13 @@ export default function WhatsAppSettings() {
                 <span className="text-[10px] text-zinc-400">Just now</span>
               </div>
 
-              <div className="bg-white dark:bg-zinc-800 p-3 rounded-2xl shadow-xs space-y-1.5 text-zinc-800 dark:text-zinc-200">
-                <p className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                  ⭐ New 5-Star Google Review
-                </p>
-                <p className="text-[11px] text-zinc-600 dark:text-zinc-300 italic">
-                  "The attention to detail during my visit was exceptional! Highly recommend."
-                </p>
-                <p className="text-[10px] text-zinc-400 pt-1">
-                  — Eleanor Vance · Bandra West Branch
-                </p>
-                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-700 text-[11px]">
-                  <strong className="text-zinc-700 dark:text-zinc-300">Suggested AI Reply:</strong>
-                  <p className="text-zinc-600 dark:text-zinc-400 text-[11px] mt-0.5">
-                    "Dear Eleanor, thank you for your kind words! We are delighted you enjoyed your visit."
-                  </p>
-                </div>
+              <div className="bg-white dark:bg-zinc-800 p-3 rounded-2xl shadow-xs space-y-1.5 text-zinc-800 dark:text-zinc-200 whitespace-pre-wrap font-sans text-xs">
+                {alertTemplate
+                  .replace("{location}", "Main Branch")
+                  .replace("{customer}", "Eleanor Vance")
+                  .replace("{rating}", "1")
+                  .replace("{review_text}", "Order took over 45 minutes to arrive.")
+                  .replace("{ai_reply}", "Dear Eleanor, we apologize for the delay...")}
               </div>
 
               <div className="flex items-center gap-1.5 pt-1 text-center font-bold text-[11px]">
@@ -225,7 +243,7 @@ export default function WhatsAppSettings() {
 
           <div className="text-[11px] text-muted-foreground mt-4 flex items-center gap-1.5">
             <ShieldCheck className="size-3.5 text-emerald-500 shrink-0" />
-            <span>Replying with just "YES" via WhatsApp immediately posts the approved response to Google.</span>
+            <span>Replying with "YES" via WhatsApp automatically approves and posts the AI response.</span>
           </div>
         </div>
       </div>

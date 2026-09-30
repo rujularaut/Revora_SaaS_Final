@@ -174,16 +174,39 @@ async def create_review(
         location.pending_replies += 1
     if req.rating <= 2:
         location.negative_reviews += 1
-        # Dispatch instant WhatsApp alert to business phone/user phone
-        target_phone = current_user.phone or "+919876543210"
-        alert_msg = (
-            f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
-            f"Location: {location.name}\n"
-            f"Customer: {req.reviewer_name}\n"
-            f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
-            f"Review: \"{req.text or 'No review text'}\"\n"
-            f"Suggested AI Draft: {ai_draft}"
-        )
+        # Fetch business WhatsAppSettings phone or user phone
+        wa_stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
+        wa_res = await db.execute(wa_stmt)
+        wa_settings = wa_res.scalar_one_or_none()
+
+        target_phone = (wa_settings.phone_number if wa_settings and wa_settings.phone_number else current_user.phone) or "+919876543210"
+        if wa_settings and wa_settings.alert_template:
+            try:
+                alert_msg = wa_settings.alert_template.format(
+                    location=location.name,
+                    customer=req.reviewer_name,
+                    rating=req.rating,
+                    review_text=req.text or 'No review text',
+                    ai_reply=ai_draft
+                )
+            except Exception:
+                alert_msg = (
+                    f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
+                    f"Location: {location.name}\n"
+                    f"Customer: {req.reviewer_name}\n"
+                    f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
+                    f"Review: \"{req.text or 'No review text'}\"\n"
+                    f"Suggested AI Draft: {ai_draft}"
+                )
+        else:
+            alert_msg = (
+                f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
+                f"Location: {location.name}\n"
+                f"Customer: {req.reviewer_name}\n"
+                f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
+                f"Review: \"{req.text or 'No review text'}\"\n"
+                f"Suggested AI Draft: {ai_draft}"
+            )
         try:
             await send_whatsapp_alert(recipient_phone=target_phone, message_body=alert_msg)
         except Exception as err:

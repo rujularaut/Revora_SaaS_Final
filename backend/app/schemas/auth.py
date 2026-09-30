@@ -72,3 +72,13 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class SendOTPRequest(BaseModel):
+    phone: str = Field(min_length=5, max_length=50)
+
+
+class VerifyOTPRequest(BaseModel):
+    phone: str = Field(min_length=5, max_length=50)
+    otp: str = Field(min_length=4, max_length=10)
+

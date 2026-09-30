@@ -39,6 +39,7 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS billing_cycle VARCHAR(20) DEFAULT 'monthly';"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(50) DEFAULT 'trial';"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_renews_at TIMESTAMPTZ;"))
+        await conn.execute(text("ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS alert_template TEXT;"))
 
         # Rename legacy owner columns to user columns if present
         await conn.execute(text("DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='businesses' AND column_name='owner_id') THEN ALTER TABLE businesses RENAME COLUMN owner_id TO user_id; END IF; END $$;"))

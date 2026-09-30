@@ -27,6 +27,7 @@ class WhatsAppSettings(TimeStampedModel):
     phone_number: Mapped[Optional[str]] = mapped_column(String(50), default="+91 98xxx 12345", nullable=True)
     channel: Mapped[str] = mapped_column(String(50), default="WhatsApp", nullable=False)
     frequency: Mapped[str] = mapped_column(String(50), default="Instant", nullable=False)
+    alert_template: Mapped[Optional[str]] = mapped_column(Text, default="🚨 REVORA URGENT REVIEW ALERT 🚨\nLocation: {location}\nCustomer: {customer}\nRating: {rating}/5 stars\nReview: \"{review_text}\"\nSuggested Reply: {ai_reply}", nullable=True)
 
     # Relationships
     business: Mapped["Business"] = relationship("Business", back_populates="whatsapp_settings")

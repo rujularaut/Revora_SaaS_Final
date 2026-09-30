@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     # Plug-and-Play API Keys (Optional - dynamic fallbacks applied if omitted)
     OPENAI_API_KEY: Optional[str] = None
+    GEMINI_API_KEY: Optional[str] = None
     TWILIO_ACCOUNT_SID: Optional[str] = None
     TWILIO_AUTH_TOKEN: Optional[str] = None
     TWILIO_WHATSAPP_NUMBER: Optional[str] = None

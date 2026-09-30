@@ -214,6 +214,8 @@ async def update_whatsapp_settings(
         settings.channel = req.channel
     if req.frequency is not None:
         settings.frequency = req.frequency
+    if req.alert_template is not None:
+        settings.alert_template = req.alert_template
 
     await db.commit()
     await db.refresh(settings)

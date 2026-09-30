@@ -115,10 +115,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   const login = async (credentials: { email: string; password: string; rememberMe?: boolean }) => {
+    // Purge any stale tokens/users from both storages to prevent cross-account contamination
+    localStorage.removeItem("revora_token");
+    localStorage.removeItem("revora_user");
+    sessionStorage.removeItem("revora_token");
+    sessionStorage.removeItem("revora_user");
+
     const res = await apiClient<TokenResponse>("/auth/login", {
       method: "POST",
       data: {
-        email: credentials.email,
+        email: credentials.email.trim().toLowerCase(),
         password: credentials.password,
       },
     });
@@ -155,15 +161,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     businessName: string;
     businessCategory?: string;
   }) => {
+    // Purge any stale tokens/users from both storages to prevent cross-account contamination
+    localStorage.removeItem("revora_token");
+    localStorage.removeItem("revora_user");
+    sessionStorage.removeItem("revora_token");
+    sessionStorage.removeItem("revora_user");
+
     const res = await apiClient<TokenResponse>("/auth/signup", {
       method: "POST",
       data: {
-        full_name: payload.fullName,
-        email: payload.email,
+        full_name: payload.fullName.trim(),
+        email: payload.email.trim().toLowerCase(),
         password: payload.password,
         phone: payload.phone || null,
         country: payload.country || "India",
-        business_name: payload.businessName,
+        business_name: payload.businessName.trim(),
         business_category: payload.businessCategory || "Restaurant",
       },
     });

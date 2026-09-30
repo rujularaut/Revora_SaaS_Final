@@ -55,6 +55,41 @@ async def generate_ai_reply(
     - Uses OpenAI API if OPENAI_API_KEY is configured in settings/env.
     - Automatically falls back to intelligent template engine if key is absent.
     """
+    # 1. Google Gemini API (100% Free)
+    if settings.GEMINI_API_KEY and len(settings.GEMINI_API_KEY.strip()) > 10:
+        try:
+            logger.info("GEMINI_API_KEY detected. Executing live Google Gemini 1.5 Flash request.")
+            prompt = (
+                f"You are a customer relationship manager for {business_name}. "
+                f"Draft a short, concise, and helpful reply to the review below in a {tone} tone. Max 60 words.\n\n"
+                f"Customer Name: {customer_name}\n"
+                f"Rating: {rating}/5 stars\n"
+                f"Review Text: {review_text}"
+            )
+            payload = {
+                "contents": [{
+                    "parts": [{"text": prompt}]
+                }]
+            }
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY.strip()}"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=10) as response:
+                res_data = json.loads(response.read().decode("utf-8"))
+                generated_text = res_data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                return {
+                    "reply": generated_text,
+                    "engine": "live_gemini",
+                    "tone": tone
+                }
+        except Exception as err:
+            logger.warning(f"Google Gemini API call failed: {err}. Falling back to standard template engine.")
+
+    # 2. OpenAI API
     if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
         try:
             logger.info("OPENAI_API_KEY detected. Executing live OpenAI completion request.")
