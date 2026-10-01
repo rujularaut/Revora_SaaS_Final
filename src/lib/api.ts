@@ -20,7 +20,13 @@ export class ApiRequestError extends Error {
   }
 }
 
-export async function apiClient<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+/**
+ * Low-level authenticated request helper.
+ *
+ * Returns the raw `Response` so callers can read non-JSON payloads (for example the
+ * HTML invoice receipt) while still going through the shared token/error handling.
+ */
+export async function apiClientRaw(endpoint: string, options: RequestOptions = {}): Promise<Response> {
   const token = localStorage.getItem("revora_token") || sessionStorage.getItem("revora_token");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -74,6 +80,12 @@ export async function apiClient<T>(endpoint: string, options: RequestOptions = {
       response.status
     );
   }
+
+  return response;
+}
+
+export async function apiClient<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const response = await apiClientRaw(endpoint, options);
 
   if (response.status === 204) {
     return undefined as T;

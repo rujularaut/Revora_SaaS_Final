@@ -41,6 +41,20 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_renews_at TIMESTAMPTZ;"))
         await conn.execute(text("ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS alert_template TEXT;"))
 
+        # Phase 1 Razorpay columns: `billing_invoices` predates this feature, so it is
+        # patched here too (same convention as the columns above) for databases that have
+        # not run the `b7d41c9f0a52` Alembic migration yet.
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR(100);"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR(100);"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS razorpay_signature VARCHAR(255);"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS razorpay_method VARCHAR(50);"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS error_code VARCHAR(100);"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS error_description TEXT;"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;"))
+        await conn.execute(text("ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS amount_paise INTEGER;"))
+        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_billing_invoices_razorpay_order_id ON billing_invoices (razorpay_order_id);"))
+        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_billing_invoices_razorpay_payment_id ON billing_invoices (razorpay_payment_id);"))
+
         # Rename legacy owner columns to user columns if present
         await conn.execute(text("DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='businesses' AND column_name='owner_id') THEN ALTER TABLE businesses RENAME COLUMN owner_id TO user_id; END IF; END $$;"))
         await conn.execute(text("DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='reviews' AND column_name='owner_action') THEN ALTER TABLE reviews RENAME COLUMN owner_action TO user_action; END IF; END $$;"))

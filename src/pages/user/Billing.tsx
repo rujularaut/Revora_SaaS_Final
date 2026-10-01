@@ -3,10 +3,12 @@ import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { CheckCircle2, Loader2, Tag, ShieldCheck, CreditCard, Sparkles, Receipt, X, ArrowUpRight } from "lucide-react";
-import { apiClient } from "@/lib/api";
+import { apiClient, apiClientRaw } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatCurrencyPrice, getCountryByName } from "@/lib/countries";
 import { toast } from "sonner";
+
+const RAZORPAY_CHECKOUT_URL = "https://checkout.razorpay.com/v1/checkout.js";
 
 interface PlanItem {
   id: string;
@@ -33,6 +35,54 @@ interface InvoiceItem {
   payment_method: string;
   status: string;
   created_at: string;
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
+  razorpay_method?: string | null;
+  paid_at?: string | null;
+}
+
+interface RazorpayOrderResponse {
+  order_id: string;
+  amount: number;
+  currency: string;
+  key_id: string;
+  invoice_number: string;
+  plan_slug: string;
+  billing_cycle: string;
+  amount_display: number;
+  discount_amount: number;
+  coupon_applied?: string | null;
+  prefill: { name?: string; email?: string; contact?: string };
+}
+
+interface RazorpayCheckoutResult {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+/** Loads Razorpay Checkout once and resolves to whether window.Razorpay is usable. */
+function loadRazorpayCheckout(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if ((window as any).Razorpay) {
+      resolve(true);
+      return;
+    }
+
+    const existing = document.querySelector(`script[src="${RAZORPAY_CHECKOUT_URL}"]`) as HTMLScriptElement | null;
+    if (existing) {
+      existing.addEventListener("load", () => resolve(Boolean((window as any).Razorpay)));
+      existing.addEventListener("error", () => resolve(false));
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = RAZORPAY_CHECKOUT_URL;
+    script.async = true;
+    script.onload = () => resolve(Boolean((window as any).Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
 }
 
 export default function Billing() {
@@ -52,7 +102,6 @@ export default function Billing() {
 
   // Upgrade Checkout Modal state
   const [selectedPlanForUpgrade, setSelectedPlanForUpgrade] = useState<PlanItem | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState("Razorpay / Card");
   const [processingPayment, setProcessingPayment] = useState(false);
 
   const countryConfig = getCountryByName(user?.country || "India");
@@ -123,29 +172,109 @@ export default function Billing() {
   const currentPlanSlug = user?.currentPlanSlug || "starter";
   const currentPlan = plans.find((p) => p.slug === currentPlanSlug) || plans[0] || null;
 
+  // Razorpay settles in INR (Phase 1), so the checkout preview always shows the INR price.
+  const modalBasePrice = selectedPlanForUpgrade
+    ? Math.round(
+        billingCycle === "annual" ? selectedPlanForUpgrade.price_inr * 12 * 0.8 : selectedPlanForUpgrade.price_inr
+      )
+    : 0;
+  const modalTotalPrice = appliedCoupon
+    ? Math.max(0, Math.round(modalBasePrice * (1 - appliedCoupon.discountPercent / 100)))
+    : modalBasePrice;
+
   const handleCheckout = async () => {
     if (!selectedPlanForUpgrade) return;
 
     setProcessingPayment(true);
     try {
-      const res = await apiClient<any>("/billing/subscribe", {
+      // 1. Backend creates the Razorpay order. The amount is always computed server-side,
+      //    which is why no amount is sent from here.
+      const order = await apiClient<RazorpayOrderResponse>("/billing/razorpay/order", {
         method: "POST",
         data: {
           plan_slug: selectedPlanForUpgrade.slug,
           billing_cycle: billingCycle,
           coupon_code: appliedCoupon ? appliedCoupon.code : undefined,
-          payment_method: paymentMethod,
         },
       });
 
-      toast.success(res.message || "Plan updated successfully!");
-      setSelectedPlanForUpgrade(null);
-      await refreshUser();
-      await loadData();
+      const checkoutReady = await loadRazorpayCheckout();
+      if (!checkoutReady) {
+        toast.error("Could not load the Razorpay checkout script. Please check your connection and retry.");
+        setProcessingPayment(false);
+        return;
+      }
+
+      // 2. Open Razorpay Checkout with the server-issued order.
+      const razorpay = new (window as any).Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        order_id: order.order_id,
+        name: "Revora AI",
+        description: `${selectedPlanForUpgrade.name} Plan (${order.billing_cycle})`,
+        image: undefined,
+        prefill: order.prefill,
+        notes: { invoice_number: order.invoice_number, plan_slug: order.plan_slug },
+        theme: { color: "#0f172a" },
+        handler: async (response: RazorpayCheckoutResult) => {
+          try {
+            // 3. The backend verifies the signature and only then activates the plan.
+            const verified = await apiClient<{ message: string }>("/billing/razorpay/verify", {
+              method: "POST",
+              data: {
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              },
+            });
+
+            toast.success(verified.message || "Payment verified — your plan is now active!");
+            setSelectedPlanForUpgrade(null);
+            await refreshUser();
+            await loadData();
+          } catch (err: any) {
+            toast.error(
+              err.message ||
+                "We could not verify this payment. If money was deducted, it will be refunded automatically — please contact support."
+            );
+          } finally {
+            setProcessingPayment(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setProcessingPayment(false);
+            toast.info("Payment cancelled. No plan change was made.");
+          },
+        },
+      });
+
+      razorpay.on("payment.failed", (failure: any) => {
+        setProcessingPayment(false);
+        toast.error(failure?.error?.description || "Payment failed. No plan change was made.");
+      });
+
+      razorpay.open();
     } catch (err: any) {
-      toast.error(err.message || "Payment failed. Please try again.");
-    } finally {
+      toast.error(err.message || "Payment could not be started. Please try again.");
       setProcessingPayment(false);
+    }
+  };
+
+  /**
+   * Receipts are served by an authenticated endpoint, so they are fetched with the
+   * Bearer token and opened from a blob (a plain <a href> would not send the header).
+   */
+  const handleOpenReceipt = async (invoice: InvoiceItem) => {
+    try {
+      const response = await apiClientRaw(`/billing/invoices/${invoice.id}/pdf`);
+      const html = await response.text();
+      const blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      toast.error(err.message || "Could not open the receipt.");
     }
   };
 
@@ -174,9 +303,9 @@ export default function Billing() {
         <div className="card-soft p-5">
           <div className="text-xs uppercase tracking-wider text-muted-foreground font-medium">Payment Gateway</div>
           <div className="mt-2 font-semibold flex items-center gap-1.5 text-foreground">
-            <CreditCard className="size-4 text-primary" /> Razorpay / Stripe
+            <CreditCard className="size-4 text-primary" /> Razorpay
           </div>
-          <div className="text-xs text-muted-foreground mt-1">Encrypted 256-bit</div>
+          <div className="text-xs text-muted-foreground mt-1">Secure INR checkout (UPI / Card / NetBanking)</div>
         </div>
 
         <div className="card-soft p-5">
@@ -388,21 +517,20 @@ export default function Billing() {
                     <td className="py-3 capitalize text-muted-foreground">{inv.billing_cycle}</td>
                     <td className="py-3 text-muted-foreground">{new Date(inv.created_at).toLocaleDateString()}</td>
                     <td className="py-3 font-semibold">{inv.currency === "INR" ? "₹" : "$"}{inv.amount.toLocaleString()}</td>
-                    <td className="py-3 text-muted-foreground">{inv.payment_method}</td>
+                    <td className="py-3 text-muted-foreground capitalize">{inv.razorpay_method || inv.payment_method}</td>
                     <td className="py-3">
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 font-medium text-[11px]">
                         {inv.status}
                       </span>
                     </td>
                     <td className="py-3 text-right">
-                      <a
-                        href={`http://localhost:8000/api/v1/billing/invoices/${inv.id}/pdf`}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReceipt(inv)}
                         className="inline-flex items-center gap-1 text-primary hover:underline font-semibold text-[11px]"
                       >
                         Receipt <ArrowUpRight className="size-3" />
-                      </a>
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -429,13 +557,7 @@ export default function Billing() {
             <div className="p-4 bg-muted/40 rounded-2xl border border-border/80 space-y-2 text-xs">
               <div className="flex justify-between items-center text-sm font-semibold">
                 <span>{selectedPlanForUpgrade.name} Plan ({billingCycle})</span>
-                <span>
-                  {formatCurrencyPrice(
-                    billingCycle === "annual" ? selectedPlanForUpgrade.price_inr * 12 * 0.8 : selectedPlanForUpgrade.price_inr,
-                    billingCycle === "annual" ? selectedPlanForUpgrade.price_usd * 12 * 0.8 : selectedPlanForUpgrade.price_usd,
-                    user?.country || "India"
-                  ).formatted}
-                </span>
+                <span>₹{modalBasePrice.toLocaleString()}</span>
               </div>
 
               {appliedCoupon && (
@@ -447,45 +569,24 @@ export default function Billing() {
 
               <div className="pt-2 border-t border-border flex justify-between items-center text-sm font-bold text-foreground">
                 <span>Total Due Now</span>
-                <span className="text-primary text-base">
-                  {(() => {
-                    const price = formatCurrencyPrice(
-                      billingCycle === "annual" ? selectedPlanForUpgrade.price_inr * 12 * 0.8 : selectedPlanForUpgrade.price_inr,
-                      billingCycle === "annual" ? selectedPlanForUpgrade.price_usd * 12 * 0.8 : selectedPlanForUpgrade.price_usd,
-                      user?.country || "India"
-                    );
-                    let finalVal = price.amount;
-                    if (appliedCoupon) {
-                      finalVal = Math.max(0, Math.round(finalVal * (1 - appliedCoupon.discountPercent / 100)));
-                    }
-                    return `${price.symbol}${finalVal.toLocaleString()}`;
-                  })()}
-                </span>
+                <span className="text-primary text-base">₹{modalTotalPrice.toLocaleString()}</span>
               </div>
+              <p className="text-[11px] text-muted-foreground pt-1">
+                Charged in INR via Razorpay. The payable amount is recalculated on the server before checkout.
+              </p>
             </div>
 
-            {/* Payment Method Selector */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-muted-foreground">Select Payment Method</label>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {["Razorpay / Card", "UPI / NetBanking", "Sandbox Test Checkout"].map((method) => (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => setPaymentMethod(method)}
-                    className={`p-2.5 rounded-xl border text-left font-medium transition ${
-                      paymentMethod === method ? "border-primary bg-primary/5 text-primary" : "border-border hover:bg-muted/50"
-                    }`}
-                  >
-                    {method}
-                  </button>
-                ))}
+            {/* Payment method is chosen inside Razorpay's own hosted checkout window. */}
+            <div className="rounded-2xl border border-border bg-muted/30 p-3 space-y-1">
+              <div className="text-xs font-semibold text-muted-foreground">Payment Method</div>
+              <div className="text-xs text-foreground/80">
+                UPI, Credit/Debit Card, NetBanking and Wallets — pick your method inside the secure Razorpay window.
               </div>
             </div>
 
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground pt-1">
               <ShieldCheck className="size-4 text-emerald-500 shrink-0" />
-              Secure 256-bit checkout. Immediate activation upon confirmation.
+              Razorpay handles your payment details. Your plan is activated only after the payment is verified on our server.
             </div>
 
             <div className="flex items-center gap-3 pt-2">

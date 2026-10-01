@@ -1,12 +1,22 @@
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
 from app.core.database import get_db
+from app.core.razorpay_client import (
+    RazorpayError,
+    RazorpayNotConfiguredError,
+    RazorpaySDKUnavailableError,
+    create_razorpay_order,
+    fetch_razorpay_payment,
+    get_razorpay_key_id,
+    verify_razorpay_signature,
+)
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.admin import Plan, Coupon
@@ -14,6 +24,51 @@ from app.models.billing import Invoice
 from app.routers.plans import ensure_plans_exist
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
+
+# Phase 1: Razorpay settlement is INR-only for every user, regardless of the
+# localized (USD) prices still shown on the plan cards.
+RAZORPAY_CURRENCY = "INR"
+ANNUAL_MONTHS = 12
+ANNUAL_DISCOUNT_FACTOR = 0.8
+MONTHLY_RENEWAL_DAYS = 30
+ANNUAL_RENEWAL_DAYS = 365
+VALID_BILLING_CYCLES = ("monthly", "annual")
+
+INVOICE_STATUS_CREATED = "created"
+INVOICE_STATUS_PAID = "Paid"
+INVOICE_STATUS_FAILED = "failed"
+
+
+class PaymentError(HTTPException):
+    """
+    HTTPException that carries a stable, machine-readable error `code`.
+
+    `main.py`'s HTTPException handler already understands a dict `detail`
+    (`{"detail", "code", "fields"}`), which is exactly what the frontend consumes.
+    """
+
+    def __init__(self, status_code: int, code: str, detail: str, fields: Any = None):
+        super().__init__(
+            status_code=status_code,
+            detail={"detail": detail, "code": code, "fields": fields},
+        )
+
+
+def razorpay_http_error(exc: Exception) -> PaymentError:
+    """Map a Razorpay helper failure onto a stable API error."""
+    if isinstance(exc, RazorpayNotConfiguredError):
+        return PaymentError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "RAZORPAY_NOT_CONFIGURED", str(exc)
+        )
+    if isinstance(exc, RazorpaySDKUnavailableError):
+        return PaymentError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "RAZORPAY_SDK_UNAVAILABLE", str(exc)
+        )
+    return PaymentError(
+        status.HTTP_502_BAD_GATEWAY,
+        "RAZORPAY_ORDER_FAILED",
+        f"Razorpay could not create the order: {exc}",
+    )
 
 
 class SubscribeRequest(BaseModel):
@@ -31,11 +86,19 @@ class InvoiceResponse(BaseModel):
     billing_cycle: str
     currency: str
     amount: float
+    amount_paise: Optional[int] = None
     discount_amount: float
     coupon_applied: Optional[str] = None
     payment_method: str
     status: str
     created_at: datetime
+    # Razorpay fields (Phase 1) - optional, so pre-existing invoices stay compatible
+    razorpay_order_id: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
+    razorpay_method: Optional[str] = None
+    paid_at: Optional[datetime] = None
+    error_code: Optional[str] = None
+    error_description: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -52,6 +115,124 @@ class SubscriptionStatusResponse(BaseModel):
     features: List[str]
 
 
+class RazorpayOrderRequest(BaseModel):
+    """
+    Phase 1 checkout, step 1.
+
+    Intentionally accepts NO amount: the payable total is always recomputed on the
+    server from the selected plan, billing cycle and coupon.
+    """
+    plan_slug: str = Field(min_length=1)
+    billing_cycle: str = Field(default="monthly")
+    coupon_code: Optional[str] = None
+
+
+class RazorpayOrderResponse(BaseModel):
+    order_id: str
+    amount: int
+    currency: str
+    key_id: str
+    invoice_number: str
+    plan_slug: str
+    billing_cycle: str
+    amount_display: float
+    discount_amount: float
+    coupon_applied: Optional[str] = None
+    prefill: Dict[str, Any]
+
+
+class RazorpayVerifyRequest(BaseModel):
+    razorpay_order_id: str = Field(min_length=1)
+    razorpay_payment_id: str = Field(min_length=1)
+    razorpay_signature: str = Field(min_length=1)
+
+
+class RazorpayVerifyResponse(BaseModel):
+    success: bool
+    message: str
+    invoice: InvoiceResponse
+    subscription: SubscriptionStatusResponse
+
+
+def calculate_plan_amount(
+    plan: Plan, billing_cycle: str, coupon: Optional[Coupon]
+) -> Dict[str, float]:
+    """
+    Authoritative server-side pricing.
+
+    Mirrors the original billing rules (annual = 12 months at 20% off, coupon =
+    percentage off), but Phase 1 always prices in INR from `plan.price_inr`.
+    """
+    base_amount = float(plan.price_inr)
+    if billing_cycle == "annual":
+        base_amount = round(base_amount * ANNUAL_MONTHS * ANNUAL_DISCOUNT_FACTOR, 2)
+
+    discount_amount = 0.0
+    if coupon is not None:
+        discount_amount = round(base_amount * (coupon.discount_percent / 100.0), 2)
+
+    return {
+        "base_amount": base_amount,
+        "discount_amount": discount_amount,
+        "final_amount": max(0.0, round(base_amount - discount_amount, 2)),
+    }
+
+
+def rupees_to_paise(amount: float) -> int:
+    """Razorpay expects the smallest currency unit; integer rounding avoids float drift."""
+    return int(round(amount * 100))
+
+
+def generate_invoice_number() -> str:
+    return f"REV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def renewal_date_for(billing_cycle: str) -> datetime:
+    days = ANNUAL_RENEWAL_DAYS if billing_cycle == "annual" else MONTHLY_RENEWAL_DAYS
+    return datetime.now(timezone.utc) + timedelta(days=days)
+
+
+async def resolve_plan(db: AsyncSession, slug: str) -> Optional[Plan]:
+    res = await db.execute(select(Plan).where(Plan.slug == slug))
+    return res.scalar_one_or_none()
+
+
+async def build_subscription_response(db: AsyncSession, user: User) -> SubscriptionStatusResponse:
+    """Shared by GET /subscription and POST /razorpay/verify so both stay consistent."""
+    await ensure_plans_exist(db)
+    plan = await resolve_plan(db, user.current_plan_slug or "starter")
+    if not plan:
+        plan = await resolve_plan(db, "starter")
+    if not plan:
+        raise PaymentError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "PLAN_CATALOG_EMPTY",
+            "No subscription plans are available.",
+        )
+
+    return SubscriptionStatusResponse(
+        current_plan_slug=plan.slug,
+        plan_name=plan.name,
+        billing_cycle=user.billing_cycle or "monthly",
+        subscription_status=user.subscription_status or "trial",
+        subscription_renews_at=user.subscription_renews_at,
+        locations_limit=plan.locations_limit,
+        reviews_limit=plan.reviews_limit,
+        features=plan.features or [],
+    )
+
+
+def build_checkout_prefill(user: User) -> Dict[str, Any]:
+    """Prefill data for Razorpay Checkout. Contains no secrets."""
+    prefill: Dict[str, Any] = {
+        "name": user.full_name,
+        "email": user.email,
+    }
+    if user.phone:
+        prefill["contact"] = user.phone
+    return prefill
+
+
 @router.get("/subscription", response_model=SubscriptionStatusResponse)
 async def get_subscription_status(
     current_user: User = Depends(get_current_user),
@@ -60,102 +241,275 @@ async def get_subscription_status(
     """
     Get user's live subscription details from PostgreSQL.
     """
-    await ensure_plans_exist(db)
-    slug = current_user.current_plan_slug or "starter"
-    res = await db.execute(select(Plan).where(Plan.slug == slug))
-    plan = res.scalar_one_or_none()
-
-    if not plan:
-        res = await db.execute(select(Plan).where(Plan.slug == "starter"))
-        plan = res.scalar_one()
-
-    return SubscriptionStatusResponse(
-        current_plan_slug=plan.slug,
-        plan_name=plan.name,
-        billing_cycle=current_user.billing_cycle or "monthly",
-        subscription_status=current_user.subscription_status or "trial",
-        subscription_renews_at=current_user.subscription_renews_at,
-        locations_limit=plan.locations_limit,
-        reviews_limit=plan.reviews_limit,
-        features=plan.features or [],
-    )
+    return await build_subscription_response(db, current_user)
 
 
-@router.post("/subscribe")
+@router.post("/subscribe", deprecated=True)
 async def subscribe_plan(
     req: SubscribeRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Process subscription upgrade/change, calculate discounts, update user in DB, and log Invoice.
+    DEPRECATED - no longer grants a paid plan.
+
+    This endpoint used to activate a plan (and mint a "Paid" invoice) without any
+    payment being taken. In Phase 1 it is intentionally disabled so that a paid
+    plan can only be activated after Razorpay verifies the payment:
+
+        POST /billing/razorpay/order  ->  Razorpay Checkout  ->  POST /billing/razorpay/verify
+
+    Authentication is still required so unauthenticated callers keep receiving a 401.
+    """
+    raise PaymentError(
+        status.HTTP_400_BAD_REQUEST,
+        "RAZORPAY_CHECKOUT_REQUIRED",
+        "Subscriptions can no longer be activated directly. "
+        "Start a Razorpay checkout with POST /billing/razorpay/order and confirm it with POST /billing/razorpay/verify.",
+    )
+
+
+@router.post("/razorpay/order", response_model=RazorpayOrderResponse)
+async def create_payment_order(
+    req: RazorpayOrderRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Phase 1 checkout, step 1: create a Razorpay order for the server-computed amount.
+
+    Security rules enforced here:
+    - no amount is accepted from the client (the request body has no amount field)
+    - the plan, billing cycle and coupon are re-validated against the database
+    - the payable total is recomputed server-side and sent to Razorpay in paise
+    - the user's plan is NOT activated and coupon usage is NOT incremented
+      (both happen only in POST /razorpay/verify)
     """
     await ensure_plans_exist(db)
-    plan_res = await db.execute(select(Plan).where(Plan.slug == req.plan_slug.lower().strip()))
-    plan = plan_res.scalar_one_or_none()
 
-    if not plan:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified plan not found.")
+    billing_cycle = (req.billing_cycle or "monthly").strip().lower()
+    if billing_cycle not in VALID_BILLING_CYCLES:
+        raise PaymentError(
+            status.HTTP_400_BAD_REQUEST,
+            "INVALID_BILLING_CYCLE",
+            "Billing cycle must be either 'monthly' or 'annual'.",
+        )
 
-    # Determine base price according to user's country
-    is_india = (current_user.country or "India").lower() == "india"
-    currency = "INR" if is_india else "USD"
-    base_price = float(plan.price_inr if is_india else plan.price_usd)
+    plan_slug = req.plan_slug.strip().lower()
+    plan = await resolve_plan(db, plan_slug)
+    if not plan or not plan.is_active:
+        raise PaymentError(
+            status.HTTP_404_NOT_FOUND,
+            "PLAN_NOT_FOUND",
+            f"Plan '{plan_slug}' is not available.",
+        )
 
-    # Annual billing discount: 12 months with 20% discount
-    if req.billing_cycle.lower() == "annual":
-        base_price = round(base_price * 12 * 0.8, 2)
-
-    discount_amount = 0.0
-    applied_coupon = None
-
-    if req.coupon_code:
-        c_res = await db.execute(select(Coupon).where(Coupon.code == req.coupon_code.strip().upper(), Coupon.is_active == True))
+    coupon: Optional[Coupon] = None
+    coupon_code: Optional[str] = None
+    if req.coupon_code and req.coupon_code.strip():
+        coupon_code = req.coupon_code.strip().upper()
+        c_res = await db.execute(
+            select(Coupon).where(Coupon.code == coupon_code, Coupon.is_active == True)  # noqa: E712
+        )
         coupon = c_res.scalar_one_or_none()
-        if coupon:
-            applied_coupon = coupon.code
-            discount_amount = round(base_price * (coupon.discount_percent / 100.0), 2)
-            coupon.uses_count += 1
+        if not coupon:
+            raise PaymentError(
+                status.HTTP_400_BAD_REQUEST,
+                "COUPON_INVALID",
+                f"Coupon code '{coupon_code}' is invalid or inactive.",
+            )
 
-    final_amount = max(0.0, round(base_price - discount_amount, 2))
+    pricing = calculate_plan_amount(plan, billing_cycle, coupon)
+    amount_paise = rupees_to_paise(pricing["final_amount"])
 
-    # Calculate renewal date
-    days_to_add = 365 if req.billing_cycle.lower() == "annual" else 30
-    renewal_date = datetime.now(timezone.utc) + timedelta(days=days_to_add)
+    if amount_paise <= 0:
+        raise PaymentError(
+            status.HTTP_400_BAD_REQUEST,
+            "INVALID_PAYMENT_AMOUNT",
+            "This plan/coupon combination results in a zero payable amount and cannot be paid online.",
+        )
 
-    # Update User in PostgreSQL
-    current_user.current_plan_slug = plan.slug
-    current_user.billing_cycle = req.billing_cycle.lower()
-    current_user.subscription_status = "active"
-    current_user.subscription_renews_at = renewal_date
+    # Fail fast (and clearly) when the gateway is not configured, before hitting the API.
+    try:
+        key_id = get_razorpay_key_id()
+    except (RazorpayNotConfiguredError, RazorpaySDKUnavailableError) as exc:
+        raise razorpay_http_error(exc)
 
-    # Create Invoice record in DB
+    invoice_number = generate_invoice_number()
+    notes = {
+        "user_id": str(current_user.id),
+        "invoice_number": invoice_number,
+        "plan_slug": plan.slug,
+        "billing_cycle": billing_cycle,
+        "coupon_code": coupon_code or "",
+    }
+
+    try:
+        # The Razorpay SDK is synchronous - keep the event loop free.
+        order = await asyncio.to_thread(
+            create_razorpay_order,
+            amount_paise,
+            invoice_number,
+            notes,
+            RAZORPAY_CURRENCY,
+        )
+    except (RazorpayNotConfiguredError, RazorpaySDKUnavailableError, RazorpayError) as exc:
+        raise razorpay_http_error(exc)
+
     business_id = current_user.businesses[0].id if current_user.businesses else None
     invoice = Invoice(
-        invoice_number=f"REV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}",
+        invoice_number=invoice_number,
         user_id=current_user.id,
         business_id=business_id,
         plan_name=plan.name,
         plan_slug=plan.slug,
-        billing_cycle=req.billing_cycle.lower(),
-        currency=currency,
-        amount=final_amount,
-        discount_amount=discount_amount,
-        coupon_applied=applied_coupon,
-        payment_method=req.payment_method or "Razorpay / Card",
-        status="Paid",
+        billing_cycle=billing_cycle,
+        currency=RAZORPAY_CURRENCY,
+        amount=pricing["final_amount"],
+        amount_paise=amount_paise,
+        discount_amount=pricing["discount_amount"],
+        coupon_applied=coupon_code,
+        payment_method="Razorpay",
+        status=INVOICE_STATUS_CREATED,
+        razorpay_order_id=order["id"],
     )
     db.add(invoice)
     await db.commit()
+    await db.refresh(invoice)
 
-    return {
-        "message": f"Successfully subscribed to {plan.name} plan!",
-        "plan_slug": plan.slug,
-        "amount_paid": final_amount,
-        "currency": currency,
-        "invoice_number": invoice.invoice_number,
-        "renews_at": renewal_date.isoformat(),
-    }
+    return RazorpayOrderResponse(
+        order_id=order["id"],
+        amount=amount_paise,
+        currency=RAZORPAY_CURRENCY,
+        key_id=key_id,
+        invoice_number=invoice.invoice_number,
+        plan_slug=plan.slug,
+        billing_cycle=billing_cycle,
+        amount_display=float(invoice.amount),
+        discount_amount=float(invoice.discount_amount),
+        coupon_applied=invoice.coupon_applied,
+        prefill=build_checkout_prefill(current_user),
+    )
+
+
+@router.post("/razorpay/verify", response_model=RazorpayVerifyResponse)
+async def verify_payment(
+    req: RazorpayVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Phase 1 checkout, step 2: verify the Razorpay signature and only then activate the plan.
+
+    - The invoice is matched by `razorpay_order_id` AND the current user, so a user can
+      never verify (or read) somebody else's order.
+    - The signature is checked with the Razorpay SDK (HMAC-SHA256 of order|payment
+      keyed with RAZORPAY_KEY_SECRET, which never leaves the server).
+    - A failed signature marks the invoice as `failed`, leaves the plan untouched and
+      does not consume coupon usage.
+    - Idempotent: re-verifying the same successful payment returns the existing
+      result without creating another invoice, re-extending the subscription or
+      incrementing coupon usage again.
+    """
+    try:
+        get_razorpay_key_id()
+    except (RazorpayNotConfiguredError, RazorpaySDKUnavailableError) as exc:
+        raise razorpay_http_error(exc)
+
+    # Lock the row so two concurrent verifications cannot both activate the plan.
+    invoice_res = await db.execute(
+        select(Invoice)
+        .where(
+            Invoice.razorpay_order_id == req.razorpay_order_id,
+            Invoice.user_id == current_user.id,
+        )
+        .with_for_update()
+    )
+    invoice = invoice_res.scalar_one_or_none()
+
+    if not invoice:
+        raise PaymentError(
+            status.HTTP_404_NOT_FOUND,
+            "INVOICE_NOT_FOUND",
+            "No pending payment was found for this Razorpay order.",
+        )
+
+    # Idempotency guard: the payment was already verified successfully.
+    if (invoice.status or "").lower() == INVOICE_STATUS_PAID.lower():
+        if not invoice.razorpay_payment_id or invoice.razorpay_payment_id == req.razorpay_payment_id:
+            return RazorpayVerifyResponse(
+                success=True,
+                message=f"{invoice.plan_name} plan is already active for this payment.",
+                invoice=InvoiceResponse.model_validate(invoice, from_attributes=True),
+                subscription=await build_subscription_response(db, current_user),
+            )
+        raise PaymentError(
+            status.HTTP_409_CONFLICT,
+            "ORDER_ALREADY_PAID",
+            "This order has already been paid with a different payment id.",
+        )
+
+    try:
+        signature_valid = await asyncio.to_thread(
+            verify_razorpay_signature,
+            req.razorpay_order_id,
+            req.razorpay_payment_id,
+            req.razorpay_signature,
+        )
+    except (RazorpayNotConfiguredError, RazorpaySDKUnavailableError, RazorpayError) as exc:
+        raise razorpay_http_error(exc)
+
+    if not signature_valid:
+        invoice.status = INVOICE_STATUS_FAILED
+        invoice.razorpay_payment_id = req.razorpay_payment_id
+        invoice.razorpay_signature = req.razorpay_signature
+        invoice.error_code = "PAYMENT_SIGNATURE_INVALID"
+        invoice.error_description = "Razorpay signature verification failed for this payment."
+        await db.commit()
+        raise PaymentError(
+            status.HTTP_400_BAD_REQUEST,
+            "PAYMENT_SIGNATURE_INVALID",
+            "Payment verification failed. The plan was not activated and you have not been charged.",
+        )
+
+    # Signature is genuine - record the payment details.
+    payment = await asyncio.to_thread(fetch_razorpay_payment, req.razorpay_payment_id)
+    payment_method = None
+    if isinstance(payment, dict):
+        payment_method = payment.get("method")
+
+    invoice.status = INVOICE_STATUS_PAID
+    invoice.razorpay_payment_id = req.razorpay_payment_id
+    invoice.razorpay_signature = req.razorpay_signature
+    invoice.razorpay_method = (payment_method or "Razorpay")[:50]
+    invoice.paid_at = datetime.now(timezone.utc)
+    invoice.error_code = None
+    invoice.error_description = None
+
+    # Activate the purchased plan - only now that the payment has been verified.
+    current_user.current_plan_slug = invoice.plan_slug
+    current_user.billing_cycle = invoice.billing_cycle
+    current_user.subscription_status = "active"
+    current_user.subscription_renews_at = renewal_date_for(invoice.billing_cycle)
+
+    # Consume the coupon exactly once (this branch can only run once per invoice).
+    if invoice.coupon_applied:
+        coupon_res = await db.execute(
+            select(Coupon).where(Coupon.code == invoice.coupon_applied).with_for_update()
+        )
+        coupon = coupon_res.scalar_one_or_none()
+        if coupon:
+            coupon.uses_count = (coupon.uses_count or 0) + 1
+
+    await db.commit()
+    await db.refresh(invoice)
+
+    return RazorpayVerifyResponse(
+        success=True,
+        message=f"Payment verified. {invoice.plan_name} plan activated successfully.",
+        invoice=InvoiceResponse.model_validate(invoice, from_attributes=True),
+        subscription=await build_subscription_response(db, current_user),
+    )
 
 
 @router.get("/invoices", response_model=List[InvoiceResponse])
@@ -231,6 +585,9 @@ async def download_invoice_pdf(
             <strong>Invoice Number:</strong> {invoice.invoice_number}<br>
             <strong>Date:</strong> {invoice.created_at.strftime('%B %d, %Y')}<br>
             <strong>Payment Method:</strong> {invoice.payment_method}
+            {f'<br><strong>Payment Reference:</strong> {invoice.razorpay_payment_id}' if invoice.razorpay_payment_id else ''}
+            {f'<br><strong>Paid On:</strong> {invoice.paid_at.strftime("%B %d, %Y %H:%M UTC")}' if invoice.paid_at else ''}
+            {f'<br><strong>Razorpay Order:</strong> {invoice.razorpay_order_id}' if invoice.razorpay_order_id else ''}
         </div>
     </div>
 
@@ -250,7 +607,7 @@ async def download_invoice_pdf(
             </tr>
             {f'<tr><td colspan="2" style="color: #166534;">Coupon Discount ({invoice.coupon_applied})</td><td style="text-align: right; color: #166534;">-{symbol}{invoice.discount_amount:.2f}</td></tr>' if invoice.discount_amount > 0 else ''}
             <tr class="total-row">
-                <td colspan="2">Total Paid</td>
+                <td colspan="2">{'Total Paid' if invoice.status.lower() == 'paid' else 'Total Due'}</td>
                 <td style="text-align: right; color: #0f172a;">{symbol}{invoice.amount:.2f} {invoice.currency}</td>
             </tr>
         </tbody>
@@ -269,8 +626,20 @@ async def download_invoice_pdf(
 @router.post("/webhook")
 async def payment_webhook(payload: dict):
     """
-    Plug-and-play webhook receiver for Stripe / Razorpay payment notifications.
+    NOT IMPLEMENTED YET (Phase 2).
+
+    This route is intentionally a no-op placeholder: it performs NO signature
+    verification and NO payment state changes, so it must never be treated as a
+    source of truth for payment confirmation. Phase 1 confirms payments exclusively
+    through POST /billing/razorpay/verify (server-side signature check).
+
+    Phase 2 will verify the `X-Razorpay-Signature` header with RAZORPAY_WEBHOOK_SECRET
+    and reconcile payment.captured / payment.failed events idempotently.
     """
-    event_type = payload.get("type") or payload.get("event") or "payment.succeeded"
-    return {"status": "received", "event": event_type, "note": "Plug-and-play payment webhook processed."}
+    return {
+        "status": "not_implemented",
+        "phase": 2,
+        "received_event": payload.get("event") if isinstance(payload, dict) else None,
+        "note": "Razorpay webhooks are not implemented yet. Payment state is never changed by this endpoint.",
+    }
 
