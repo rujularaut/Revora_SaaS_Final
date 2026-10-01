@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
@@ -43,6 +44,14 @@ class ReviewResponse(BaseModel):
     location_id: int
     location_name: Optional[str] = None
     business_id: int
+    ai_engine: Optional[str] = None
+    ai_model: Optional[str] = None
+    ai_tone: Optional[str] = None
+    ai_status: Optional[str] = None
+    ai_generated_at: Optional[datetime] = None
+    sentiment_source: Optional[str] = None
+    sentiment_score: Optional[float] = None
+    sentiment_confidence: Optional[float] = None
 
     class Config:
         from_attributes = True

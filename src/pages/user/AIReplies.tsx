@@ -68,6 +68,7 @@ export default function AIReplies() {
           reviewer_name: "Rahul Sharma",
           rating: 5,
           custom_instructions: instructions,
+          language_preference: lang,
         },
       });
       setGeneratedDraft(res.generated_draft);

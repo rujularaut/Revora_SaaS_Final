@@ -41,6 +41,16 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_renews_at TIMESTAMPTZ;"))
         await conn.execute(text("ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS alert_template TEXT;"))
 
+        # Phase 1 Gemini review metadata (all nullable for existing reviews).
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS ai_engine VARCHAR(50);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS ai_model VARCHAR(100);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS ai_tone VARCHAR(50);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS ai_status VARCHAR(50);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS ai_generated_at TIMESTAMPTZ;"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_source VARCHAR(50);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_score FLOAT;"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_confidence FLOAT;"))
+
         # Phase 1 Razorpay columns: `billing_invoices` predates this feature, so it is
         # patched here too (same convention as the columns above) for databases that have
         # not run the `b7d41c9f0a52` Alembic migration yet.

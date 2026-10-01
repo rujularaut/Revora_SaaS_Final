@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -7,14 +8,14 @@ from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.ai import generate_ai_reply
+from app.core.ai import analyze_review_sentiment, generate_ai_reply
 from app.core.whatsapp import send_whatsapp_alert
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
 from app.models.location import Location
 from app.models.review import Review
-from app.models.settings import AISettings
+from app.models.settings import AISettings, WhatsAppSettings
 from app.schemas.review import ReviewCreate, ReviewActionUpdate, ReviewResponse
 
 router = APIRouter(prefix="/reviews", tags=["Reviews & Inbox"])
@@ -50,7 +51,19 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         location_id=r.location_id,
         location_name=loc_name,
         business_id=r.business_id,
+        ai_engine=r.ai_engine,
+        ai_model=r.ai_model,
+        ai_tone=r.ai_tone,
+        ai_status=r.ai_status,
+        ai_generated_at=r.ai_generated_at,
+        sentiment_source=r.sentiment_source,
+        sentiment_score=r.sentiment_score,
+        sentiment_confidence=r.sentiment_confidence,
     )
+
+
+def is_negative_review(sentiment: str, rating: int) -> bool:
+    return sentiment == "Negative" or rating <= 2
 
 
 @router.get("", response_model=List[ReviewResponse])
@@ -121,29 +134,29 @@ async def create_review(
     if not location:
         raise HTTPException(status_code=404, detail="Specified business location not found.")
 
-    # Calculate sentiment
-    if req.rating >= 4:
-        sentiment = "Positive"
-    elif req.rating == 3:
-        sentiment = "Neutral"
-    else:
-        sentiment = "Negative"
-
     # Get AI settings for voice
     ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
     ai_res = await db.execute(ai_stmt)
     ai_settings = ai_res.scalar_one_or_none()
-    tone = ai_settings.default_tone if ai_settings else "Professional"
+    tone = ai_settings.default_tone if ai_settings else "Warm"
+    custom_instructions = ai_settings.custom_instructions if ai_settings else None
+    language_preference = ai_settings.language_preference if ai_settings else "Auto-detect"
 
-    # Generate dynamic initial AI draft using plug-and-play AI engine
-    ai_result = await generate_ai_reply(
-        review_text=req.text or "",
-        rating=req.rating,
-        customer_name=req.reviewer_name,
-        tone=tone,
-        business_name=business.name
+    # Reply and sentiment calls are independent; each facade has its own fallback.
+    ai_result, sentiment_result = await asyncio.gather(
+        generate_ai_reply(
+            review_text=req.text or "",
+            rating=req.rating,
+            customer_name=req.reviewer_name,
+            tone=tone,
+            business_name=business.name,
+            custom_instructions=custom_instructions,
+            language_preference=language_preference,
+        ),
+        analyze_review_sentiment(review_text=req.text or "", rating=req.rating),
     )
     ai_draft = ai_result["reply"]
+    sentiment = sentiment_result.sentiment
 
     initials = "".join([part[0].upper() for part in req.reviewer_name.split()[:2]]) or "CU"
 
@@ -163,6 +176,14 @@ async def create_review(
         user_action=user_action,
         reply_status=reply_status,
         final_reply_text=ai_draft if auto_reply else None,
+        ai_engine=ai_result.get("engine"),
+        ai_model=ai_result.get("model"),
+        ai_tone=ai_result.get("tone"),
+        ai_status=ai_result.get("status"),
+        ai_generated_at=datetime.now(timezone.utc),
+        sentiment_source=sentiment_result.source,
+        sentiment_score=sentiment_result.score,
+        sentiment_confidence=sentiment_result.confidence,
         location_id=location.id,
         business_id=business.id,
     )
@@ -172,7 +193,7 @@ async def create_review(
     location.total_reviews += 1
     if not auto_reply:
         location.pending_replies += 1
-    if req.rating <= 2:
+    if is_negative_review(sentiment, req.rating):
         location.negative_reviews += 1
         # Fetch business WhatsAppSettings phone or user phone
         wa_stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
@@ -325,16 +346,25 @@ async def regenerate_ai_reply(
     ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
     ai_res = await db.execute(ai_stmt)
     ai_settings = ai_res.scalar_one_or_none()
-    tone = ai_settings.default_tone if ai_settings else "Professional"
+    tone = ai_settings.default_tone if ai_settings else "Warm"
+    custom_instructions = ai_settings.custom_instructions if ai_settings else None
+    language_preference = ai_settings.language_preference if ai_settings else "Auto-detect"
 
     ai_result = await generate_ai_reply(
         review_text=review.text or "",
         rating=review.rating,
         customer_name=review.reviewer_name,
         tone=tone,
-        business_name=business.name
+        business_name=business.name,
+        custom_instructions=custom_instructions,
+        language_preference=language_preference,
     )
     review.ai_draft = ai_result["reply"]
+    review.ai_engine = ai_result.get("engine")
+    review.ai_model = ai_result.get("model")
+    review.ai_tone = ai_result.get("tone")
+    review.ai_status = ai_result.get("status")
+    review.ai_generated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(review)
 

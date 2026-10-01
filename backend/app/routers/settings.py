@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
+from app.core.ai import generate_ai_reply
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
@@ -33,6 +34,7 @@ class AIPreviewRequest(BaseModel):
     reviewer_name: str = Field(default="Rahul Sharma")
     rating: int = Field(default=4)
     custom_instructions: Optional[str] = None
+    language_preference: Optional[str] = "Auto-detect"
 
 
 class WhatsAppTestRequest(BaseModel):
@@ -116,43 +118,20 @@ async def preview_ai_generation(
     """
     business = current_user.businesses[0] if current_user.businesses else None
     biz_name = business.name if business else "our team"
-    reviewer = req.reviewer_name or "valued customer"
-
-    tone = req.tone.lower()
-    instructions = (req.custom_instructions or "").strip()
-
-    if req.rating <= 2 or "negative" in tone or "apologetic" in tone:
-        reply = (
-            f"Dear {reviewer}, thank you for bringing this to our attention. We are genuinely sorry that your experience did not meet expectations. "
-            f"Please reach out to us directly so we can make this right. — Management at {biz_name}"
-        )
-    elif "formal" in tone or "professional" in tone:
-        reply = (
-            f"Thank you for your feedback, {reviewer}. We appreciate your patronage at {biz_name} and are glad you had a positive experience. "
-            f"We look forward to serving you again in the future."
-        )
-    elif "casual" in tone or "friendly" in tone:
-        reply = (
-            f"Hey {reviewer}! 🙌 Thank you so much for the love and for visiting {biz_name}. "
-            f"Can't wait to welcome you back next time!"
-        )
-    elif "premium" in tone:
-        reply = (
-            f"Dear {reviewer}, we are delighted to have hosted you at {biz_name}. It is our privilege to ensure excellence at every touchpoint. "
-            f"We eagerly anticipate your next visit."
-        )
-    else:  # Warm default
-        reply = (
-            f"Hi {reviewer}, thank you so much for sharing your feedback! We're thrilled you enjoyed your time with us at {biz_name} and hope to see you again soon! 😊"
-        )
-
-    if instructions and len(instructions) > 5:
-        reply += f" ({instructions[:40]}... applied)"
+    result = await generate_ai_reply(
+        review_text=req.review_text,
+        rating=req.rating,
+        customer_name=req.reviewer_name,
+        tone=req.tone,
+        business_name=biz_name,
+        custom_instructions=req.custom_instructions,
+        language_preference=req.language_preference,
+    )
 
     return {
         "reviewer_name": req.reviewer_name,
         "tone": req.tone,
-        "generated_draft": reply,
+        "generated_draft": result["reply"],
         "mode": "Dynamic AI Engine",
     }
 

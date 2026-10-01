@@ -1,5 +1,6 @@
+from datetime import datetime
 from typing import Optional, TYPE_CHECKING
-from sqlalchemy import String, Text, ForeignKey, Integer, Float
+from sqlalchemy import String, Text, ForeignKey, Integer, Float, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import TimeStampedModel
 
@@ -22,6 +23,14 @@ class Review(TimeStampedModel):
     user_action: Mapped[str] = mapped_column(String(50), default="Pending", nullable=False)  # Pending, YES, EDIT, SKIP
     reply_status: Mapped[str] = mapped_column(String(50), default="Waiting", nullable=False)  # Waiting, Posted, Pending, Skipped, Failed
     final_reply_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ai_engine: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    ai_model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    ai_tone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    ai_status: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    ai_generated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    sentiment_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    sentiment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sentiment_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     location_id: Mapped[int] = mapped_column(Integer, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False, index=True)
     business_id: Mapped[int] = mapped_column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)

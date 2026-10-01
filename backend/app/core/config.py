@@ -33,7 +33,13 @@ class Settings(BaseSettings):
 
     # Plug-and-Play API Keys (Optional - dynamic fallbacks applied if omitted)
     OPENAI_API_KEY: Optional[str] = None
+    # GEMINI_API_KEY is server-side only: it is never returned by any API response.
     GEMINI_API_KEY: Optional[str] = None
+    # Gemini AI (Phase 1). The default is a specific stable model id (not the
+    # auto-updating `gemini-flash-latest` alias) so behaviour cannot shift silently.
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_TIMEOUT_SECONDS: int = 20
+    GEMINI_TEMPERATURE: float = 0.7
     TWILIO_ACCOUNT_SID: Optional[str] = None
     TWILIO_AUTH_TOKEN: Optional[str] = None
     TWILIO_WHATSAPP_NUMBER: Optional[str] = None

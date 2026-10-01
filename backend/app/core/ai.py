@@ -1,9 +1,9 @@
 import logging
-import random
 from typing import Optional, Dict, Any
 import urllib.request
 import json
 from app.core.config import settings
+from app.core import gemini_client
 
 logger = logging.getLogger(__name__)
 
@@ -12,32 +12,42 @@ def _get_fallback_reply(
     review_text: str,
     rating: int,
     customer_name: str,
-    tone: str = "Professional",
+    tone: str = "Warm",
     business_name: str = "Our Business",
 ) -> str:
     """Intelligent dynamic template reply generator when OPENAI_API_KEY is not set."""
     name_str = customer_name.strip() if customer_name else "Valued Customer"
+    tone = gemini_client.normalize_tone(tone)
     
     if rating >= 4:
         templates = {
+            "Warm": f"Hi {name_str}, thank you so much for choosing {business_name}! We're delighted you enjoyed your experience and look forward to welcoming you back.",
+            "Casual": f"Hey {name_str}! Thanks for the great review. We're glad you enjoyed {business_name} and hope to see you again soon!",
+            "Formal": f"Dear {name_str}, thank you for your excellent review of {business_name}. We appreciate your patronage and look forward to serving you again.",
             "Professional": f"Dear {name_str}, thank you for choosing {business_name}! We are thrilled to hear you had a great 5-star experience with us. We appreciate your support and look forward to serving you again soon.",
-            "Friendly": f"Hi {name_str}! Thanks a million for the awesome review! 😊 We're super happy you enjoyed your visit to {business_name}. See you next time!",
-            "Empathetic": f"Dear {name_str}, your wonderful words mean the world to our team at {business_name}. Thank you so much for taking the time to share your feedback!",
-            "Casual": f"Hey {name_str}! Thanks for the love! Glad you had a great time at {business_name}. Catch you soon! 🚀"
+            "Friendly": f"Hi {name_str}! Thanks so much for the lovely review. We're happy you enjoyed your visit to {business_name} and can't wait to see you again!",
+            "Apologetic": f"Dear {name_str}, thank you for your kind review. We're grateful you chose {business_name} and are glad we could provide a positive experience.",
+            "Premium": f"Dear {name_str}, thank you for choosing {business_name}. We are delighted your experience met our highest standards and look forward to welcoming you again.",
         }
     elif rating == 3:
         templates = {
+            "Warm": f"Hi {name_str}, thank you for sharing your feedback about {business_name}. We appreciate your honest thoughts and will keep working to make your next visit even better.",
+            "Casual": f"Hey {name_str}, thanks for the feedback about {business_name}. We appreciate it and will keep working to make your next visit better.",
+            "Formal": f"Dear {name_str}, thank you for reviewing {business_name}. We value your considered feedback and will use it as we continue to improve our service.",
             "Professional": f"Dear {name_str}, thank you for taking the time to review {business_name}. We appreciate your honest feedback and are constantly working to improve our services.",
             "Friendly": f"Hi {name_str}, thanks for stopping by {business_name}! We appreciate your feedback and hope to make your next visit even better.",
-            "Empathetic": f"Dear {name_str}, thank you for sharing your experience. We hear you loud and clear and will address your feedback directly with our team.",
-            "Casual": f"Hey {name_str}, thanks for the input! We're always trying to level up at {business_name}, so thanks for letting us know."
+            "Apologetic": f"Dear {name_str}, thank you for your honest feedback. We're sorry we did not make your experience at {business_name} better, and we'll work to improve.",
+            "Premium": f"Dear {name_str}, thank you for sharing your perspective. We appreciate your feedback and will review how we can make your next visit to {business_name} exceptional.",
         }
     else:
         templates = {
+            "Warm": f"Hi {name_str}, we're sorry your experience at {business_name} fell short. Thank you for letting us know. Please reach out to us directly so we can try to make things right.",
+            "Casual": f"Hi {name_str}, we're really sorry things didn't go well at {business_name}. Please get in touch so we can understand what happened and make it right.",
+            "Formal": f"Dear {name_str}, please accept our sincere apologies that your experience at {business_name} did not meet expectations. We invite you to contact us so we may address your concerns.",
             "Professional": f"Dear {name_str}, we sincerely apologize for falling short of your expectations at {business_name}. Please contact us directly so we can resolve this matter for you immediately.",
             "Friendly": f"Hi {name_str}, we are so sorry your experience wasn't up to par! Please reach out to our team so we can make things right.",
-            "Empathetic": f"Dear {name_str}, we are deeply sorry for your experience. Your satisfaction is our top priority, and we would appreciate the opportunity to discuss this further with you.",
-            "Casual": f"Hey {name_str}, really sorry to hear that things didn't go smoothly. Please drop us a line so we can fix this for you!"
+            "Apologetic": f"Dear {name_str}, we sincerely apologize for your disappointing experience at {business_name}. We take your concerns seriously and would appreciate the chance to make things right.",
+            "Premium": f"Dear {name_str}, we regret that your experience did not reflect the level of service we strive to provide. Please contact us personally so we may address this with care.",
         }
 
     return templates.get(tone, templates["Professional"])
@@ -47,58 +57,52 @@ async def generate_ai_reply(
     review_text: str,
     rating: int,
     customer_name: str = "",
-    tone: str = "Professional",
+    tone: str = "Warm",
     business_name: str = "Revora SaaS",
+    custom_instructions: Optional[str] = None,
+    language_preference: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Plug-and-play AI reply generator.
-    - Uses OpenAI API if OPENAI_API_KEY is configured in settings/env.
-    - Automatically falls back to intelligent template engine if key is absent.
+    Gemini-first reply generation with the existing OpenAI and template fallbacks.
     """
-    # 1. Google Gemini API (100% Free)
-    if settings.GEMINI_API_KEY and len(settings.GEMINI_API_KEY.strip()) > 10:
-        try:
-            logger.info("GEMINI_API_KEY detected. Executing live Google Gemini 1.5 Flash request.")
-            prompt = (
-                f"You are a customer relationship manager for {business_name}. "
-                f"Draft a short, concise, and helpful reply to the review below in a {tone} tone. Max 60 words.\n\n"
-                f"Customer Name: {customer_name}\n"
-                f"Rating: {rating}/5 stars\n"
-                f"Review Text: {review_text}"
-            )
-            payload = {
-                "contents": [{
-                    "parts": [{"text": prompt}]
-                }]
-            }
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY.strip()}"
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=10) as response:
-                res_data = json.loads(response.read().decode("utf-8"))
-                generated_text = res_data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                return {
-                    "reply": generated_text,
-                    "engine": "live_gemini",
-                    "tone": tone
-                }
-        except Exception as err:
-            logger.warning(f"Google Gemini API call failed: {err}. Falling back to standard template engine.")
+    tone = gemini_client.normalize_tone(tone)
+    try:
+        result = await gemini_client.generate_reply(
+            review_text=review_text,
+            rating=rating,
+            customer_name=customer_name,
+            business_name=business_name,
+            tone=tone,
+            custom_instructions=custom_instructions,
+            language_preference=language_preference,
+        )
+        return {
+            "reply": result.reply,
+            "engine": result.engine,
+            "model": result.model,
+            "tone": result.tone,
+            "status": result.status,
+            "usage": result.usage,
+        }
+    except Exception as err:
+        logger.warning("Gemini reply generation failed (%s). Trying configured fallback.", type(err).__name__)
 
     # 2. OpenAI API
     if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
         try:
             logger.info("OPENAI_API_KEY detected. Executing live OpenAI completion request.")
+            language = (language_preference or "Auto-detect").strip()
+            language_rule = (
+                f" Write in {language}."
+                if language and language.casefold() != "auto-detect"
+                else " Match the review's language."
+            )
             payload = {
                 "model": "gpt-4o-mini",
                 "messages": [
                     {
                         "role": "system",
-                        "content": f"You are a customer relationship manager for {business_name}. Draft a short, concise, and helpful reply to the review below in a {tone} tone. Max 60 words."
+                        "content": f"You are a customer relationship manager for {business_name}. Draft a short, concise, and helpful reply to the review below in a {tone} tone. Max 60 words.{language_rule} Additional instructions: {custom_instructions or 'None'}"
                     },
                     {
                         "role": "user",
@@ -123,7 +127,10 @@ async def generate_ai_reply(
                 return {
                     "reply": generated_text,
                     "engine": "live_openai",
-                    "tone": tone
+                    "model": "gpt-4o-mini",
+                    "tone": tone,
+                    "status": "fallback",
+                    "usage": {},
                 }
         except Exception as err:
             logger.warning(f"OpenAI API call failed or timed out: {err}. Falling back to standard template engine.")
@@ -139,5 +146,17 @@ async def generate_ai_reply(
     return {
         "reply": fallback,
         "engine": "template_fallback",
-        "tone": tone
+        "model": None,
+        "tone": tone,
+        "status": "fallback",
+        "usage": {},
     }
+
+
+async def analyze_review_sentiment(review_text: str, rating: int):
+    """Analyze sentiment independently; retain the rating fallback on any error."""
+    try:
+        return await gemini_client.analyze_sentiment(review_text=review_text, rating=rating)
+    except Exception as err:
+        logger.warning("Gemini sentiment analysis failed (%s); using rating fallback.", type(err).__name__)
+        return gemini_client.sentiment_from_rating(rating)
