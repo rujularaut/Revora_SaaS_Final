@@ -1,144 +1,343 @@
-import logging
-import base64
-import urllib.parse
-import urllib.request
-import urllib.error
+"""Twilio WhatsApp alert dispatcher.
+
+Guardrails for this module:
+
+* Credentials come exclusively from the Pydantic settings (``backend/.env``).
+  Nothing is read from a CWD-relative file, so behaviour cannot silently change
+  with the process working directory.
+* All network I/O is asynchronous (``httpx.AsyncClient``); no blocking urllib
+  call is made on the event loop.
+* Recipient numbers are normalized to strict E.164 and validated *before* any
+  request is made. Invalid input and placeholders are rejected, never dialed.
+* Logs never contain full recipient numbers, message bodies or OTP codes.
+* Every result uses the same shape::
+
+      {"status", "provider", "detail", "sid", "recipient"}
+
+  ``status`` is ``"sent"`` (Twilio accepted the message), ``"error"`` (the request
+  failed or was rejected) or ``"warning"`` (simulator - Twilio is not configured).
+  A ``"warning"`` result is never a successful delivery.
+"""
+
 import json
-import os
+import logging
 import re
-from typing import Dict, Any
-from dotenv import dotenv_values
+from typing import Any, Dict, Optional, Tuple
+
+import httpx
+
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
+
+#: Timeout applied to the Twilio API request (seconds).
+REQUEST_TIMEOUT_SECONDS = 12.0
+
+#: Strict E.164: '+' followed by 8-15 digits whose first digit is non-zero.
+E164_PATTERN = re.compile(r"^\+[1-9]\d{7,14}$")
+
+#: Fragments that mark a number as an unfilled placeholder or a redaction.
+PLACEHOLDER_MARKERS = ("xxx", "your-number", "your_number", "yournumber", "example", "....")
+
+_SIMULATOR_DETAIL = (
+    "Twilio credentials are not configured, so no WhatsApp message was sent. "
+    "Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in backend/.env to enable live alerts."
+)
+
+_INVALID_RECIPIENT_DETAIL = (
+    "No message was sent: the recipient is not a valid phone number. "
+    "Provide an E.164 number such as +919876543210."
+)
+
+_NO_SENDER_DETAIL = (
+    "No message was sent: no WhatsApp sender is configured. Set TWILIO_WHATSAPP_NUMBER "
+    "or TWILIO_MESSAGING_SERVICE_SID in backend/.env."
+)
+
+
+def mask_phone(phone: Optional[str]) -> str:
+    """Return a log-safe rendering of a phone number (last two digits only)."""
+    if not phone:
+        return "<none>"
+    digits = re.sub(r"\D", "", str(phone))
+    if len(digits) <= 2:
+        return "*" * len(digits) or "<none>"
+    return f"{'*' * (len(digits) - 2)}{digits[-2:]}"
+
+
+def normalize_phone_number(raw: Optional[str]) -> Optional[str]:
+    """Normalize free-form phone input to strict E.164, or ``None`` when unusable.
+
+    Accepts spaces, dashes, parentheses, an optional ``whatsapp:``/``tel:`` prefix
+    and a leading ``00`` international prefix. Rejects placeholders such as
+    ``+91 98xxx 12345`` and anything that is not ``+`` followed by 8-15 digits
+    whose first digit is non-zero.
+    """
+    if raw is None:
+        return None
+
+    candidate = str(raw).strip()
+    if not candidate:
+        return None
+
+    lowered = candidate.lower()
+    for prefix in ("whatsapp:", "tel:"):
+        if lowered.startswith(prefix):
+            candidate = candidate[len(prefix):].strip()
+            lowered = candidate.lower()
+
+    if any(marker in lowered for marker in PLACEHOLDER_MARKERS):
+        return None
+
+    digits = re.sub(r"[^\d+]", "", candidate)
+    if not digits:
+        return None
+
+    if digits.startswith("+"):
+        # A '+' is only meaningful as the leading character.
+        digits = "+" + digits[1:].replace("+", "")
+    else:
+        digits = digits.replace("+", "")
+        if digits.startswith("00"):
+            digits = digits[2:]
+        digits = f"+{digits}"
+
+    return digits if E164_PATTERN.match(digits) else None
+
+
+def _twilio_credentials() -> Tuple[str, str]:
+    """Return the configured Twilio account SID and auth token (never logged)."""
+    return (
+        (settings.TWILIO_ACCOUNT_SID or "").strip(),
+        (settings.TWILIO_AUTH_TOKEN or "").strip(),
+    )
+
+
+def _whatsapp_sender() -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Return (whatsapp_from, messaging_service_sid, content_sid) from settings."""
+    sender = (settings.TWILIO_WHATSAPP_NUMBER or "").strip() or None
+    if sender and not sender.lower().startswith("whatsapp:"):
+        sender = f"whatsapp:{sender}"
+    service_sid = (settings.TWILIO_MESSAGING_SERVICE_SID or "").strip() or None
+    content_sid = (settings.TWILIO_CONTENT_SID or "").strip() or None
+    return sender, service_sid, content_sid
+
+
+def _sender_label() -> str:
+    """Describe the configured sender for diagnostics.
+
+    Never returns a hardcoded sandbox number: when nothing is configured the text
+    stays generic instead of advertising a sender this account may not own.
+    """
+    sender, service_sid, _ = _whatsapp_sender()
+    if sender:
+        return sender[len("whatsapp:"):]
+    if service_sid:
+        return "your Twilio Messaging Service sender"
+    return "your configured WhatsApp sender"
+
+
+def _build_client() -> httpx.AsyncClient:
+    """Create the async HTTP client used for Twilio calls (overridable in tests)."""
+    return httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _build_payload(
+    to_number: str,
+    message_body: str,
+    content_variables: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Build the Twilio Messages payload.
+
+    ``ContentSid`` is only referenced when the operator configured one, and
+    ``ContentVariables`` are only sent when the caller supplies them explicitly -
+    we never invent variables for an unknown template. Without a configured
+    template the plain free-form ``Body`` is used, which is what the Twilio
+    sandbox expects for testing.
+    """
+    sender, service_sid, content_sid = _whatsapp_sender()
+
+    payload: Dict[str, str] = {"To": f"whatsapp:{to_number}"}
+    if service_sid:
+        payload["MessagingServiceSid"] = service_sid
+    else:
+        payload["From"] = sender or ""
+
+    if content_sid:
+        payload["ContentSid"] = content_sid
+        if content_variables:
+            payload["ContentVariables"] = json.dumps(content_variables)
+    else:
+        payload["Body"] = message_body
+    return payload
+
+
+def _parse_twilio_error(response: httpx.Response) -> Tuple[Optional[str], str]:
+    """Extract the Twilio error code and message from a failed response."""
+    try:
+        body: Any = response.json()
+    except Exception:
+        body = None
+    if isinstance(body, dict):
+        code = body.get("code")
+        message = body.get("message")
+        return (str(code) if code is not None else None, str(message) if message else "")
+    return None, (response.text or "").strip()[:300]
+
+
+def _error_detail(code: Optional[str], message: str) -> str:
+    """Translate a Twilio failure into a clear, non-secret diagnostic."""
+    lowered = (message or "").lower()
+    if code == "21654" or "contentsid" in lowered or "24 hour" in lowered:
+        return (
+            "Twilio error 21654: WhatsApp refused this free-form message. An approved "
+            "WhatsApp template (configure TWILIO_CONTENT_SID) or an active 24-hour WhatsApp "
+            f"conversation with {_sender_label()} is required. For the Twilio sandbox, send "
+            "the sandbox join code from the recipient's WhatsApp first."
+        )
+    if code == "21211" or "not a valid phone number" in lowered:
+        return (
+            "Twilio error 21211: the destination number is not a valid phone number. "
+            "Use a full E.164 number such as +919876543210."
+        )
+    if code == "21614":
+        return "Twilio error 21614: the destination number is not a valid WhatsApp mobile number."
+    if code in ("63007", "63016") or "not a whatsapp" in lowered or "no whatsapp" in lowered:
+        return (
+            f"Twilio error {code or '63007'}: the configured sender is not an approved "
+            "WhatsApp sender on this account. Verify TWILIO_WHATSAPP_NUMBER or configure "
+            "TWILIO_MESSAGING_SERVICE_SID in backend/.env."
+        )
+    if code == "21606" or ("from" in lowered and "not a valid" in lowered):
+        return (
+            f"Twilio error {code or '21606'}: the configured sender ({_sender_label()}) "
+            "cannot send this message."
+        )
+    if code in ("20003", "20005") or "authenticate" in lowered:
+        return (
+            "Twilio authentication failed. Check TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN "
+            "in backend/.env."
+        )
+    return f"Twilio error ({code or 'unknown'}): {message or 'the request was rejected.'}"
+
+
+def _result(
+    status: str,
+    provider: str,
+    detail: Optional[str] = None,
+    sid: Optional[str] = None,
+    recipient: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build the stable result structure shared by every code path."""
+    return {
+        "status": status,
+        "provider": provider,
+        "detail": detail,
+        "sid": sid,
+        "recipient": recipient,
+    }
+
 
 async def send_whatsapp_alert(
     recipient_phone: str,
-    message_body: str
+    message_body: str,
+    content_variables: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
+    """Dispatch a WhatsApp alert through Twilio.
+
+    Returns ``{status, provider, detail, sid, recipient}``. Provider and transport
+    problems are reported in the result instead of raising, so callers keep their
+    own transaction semantics. A ``"warning"`` (simulator) result means nothing was
+    sent, and is never reported as a success.
     """
-    Plug-and-play WhatsApp alert dispatcher.
-    - Dynamically checks .env at runtime so credentials edited live are detected immediately.
-    - Cleans phone numbers to strict E.164 format.
-    - Catches Twilio HTTP errors and returns detailed diagnostic messages.
-    """
-    # Dynamically re-read .env file to support live edits without restarting uvicorn
-    env_vars = dotenv_values(".env")
-    account_sid = (env_vars.get("TWILIO_ACCOUNT_SID") or os.getenv("TWILIO_ACCOUNT_SID") or settings.TWILIO_ACCOUNT_SID or "").strip()
-    auth_token = (env_vars.get("TWILIO_AUTH_TOKEN") or os.getenv("TWILIO_AUTH_TOKEN") or settings.TWILIO_AUTH_TOKEN or "").strip()
-    from_number = (env_vars.get("TWILIO_WHATSAPP_NUMBER") or os.getenv("TWILIO_WHATSAPP_NUMBER") or settings.TWILIO_WHATSAPP_NUMBER or "+14155238886").strip()
+    to_number = normalize_phone_number(recipient_phone)
+    if not to_number:
+        logger.warning(
+            "WhatsApp alert skipped: recipient is missing, invalid or a placeholder (%s).",
+            mask_phone(recipient_phone),
+        )
+        return _result("error", "validation", detail=_INVALID_RECIPIENT_DETAIL)
 
-    if account_sid and auth_token and len(account_sid) > 10 and len(auth_token) > 10:
-        try:
-            # Clean recipient phone to strict E.164 (e.g. "+91 98765 43210" -> "+919876543210")
-            cleaned_phone = re.sub(r"[^\d+]", "", recipient_phone.strip())
-            if not cleaned_phone.startswith("+"):
-                cleaned_phone = f"+{cleaned_phone}"
+    account_sid, auth_token = _twilio_credentials()
+    if not (len(account_sid) > 10 and len(auth_token) > 10):
+        logger.info(
+            "WhatsApp alert not sent: Twilio credentials are not configured (recipient %s).",
+            mask_phone(to_number),
+        )
+        return _result("warning", "simulator_fallback", detail=_SIMULATOR_DETAIL, recipient=to_number)
 
-            logger.info(f"Twilio credentials active. Dispatching live WhatsApp message to {cleaned_phone}")
+    sender, service_sid, _content_sid = _whatsapp_sender()
+    if not sender and not service_sid:
+        logger.error("WhatsApp alert not sent: no Twilio WhatsApp sender is configured.")
+        return _result("error", "twilio_live", detail=_NO_SENDER_DETAIL, recipient=to_number)
 
-            if not from_number.startswith("whatsapp:"):
-                from_number_formatted = f"whatsapp:{from_number}"
-            else:
-                from_number_formatted = from_number
+    payload = _build_payload(to_number, message_body, content_variables)
+    url = f"{TWILIO_API_BASE}/{account_sid}/Messages.json"
 
-            to_number_formatted = f"whatsapp:{cleaned_phone}" if not cleaned_phone.startswith("whatsapp:") else cleaned_phone
+    try:
+        async with _build_client() as client:
+            response = await client.post(url, data=payload, auth=(account_sid, auth_token))
+    except httpx.HTTPError as err:
+        logger.error("Twilio WhatsApp request failed: %s", type(err).__name__)
+        return _result(
+            "error",
+            "twilio_live",
+            detail="Could not reach Twilio to send the WhatsApp alert. Please try again.",
+            recipient=to_number,
+        )
+    except Exception as err:  # defensive: dispatch must never raise into a caller
+        logger.error("Unexpected WhatsApp dispatch failure: %s", type(err).__name__)
+        return _result(
+            "error",
+            "twilio_live",
+            detail="Unexpected error while sending the WhatsApp alert.",
+            recipient=to_number,
+        )
 
-            url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
-            data = urllib.parse.urlencode({
-                "From": from_number_formatted,
-                "To": to_number_formatted,
-                "Body": message_body
-            }).encode("utf-8")
+    if response.status_code >= 400:
+        code, message = _parse_twilio_error(response)
+        logger.error(
+            "Twilio rejected the WhatsApp alert (HTTP %s, code %s).",
+            response.status_code,
+            code or "n/a",
+        )
+        return _result(
+            "error",
+            "twilio_live",
+            detail=_error_detail(code, message),
+            recipient=to_number,
+        )
 
-            credentials = f"{account_sid}:{auth_token}"
-            encoded_credentials = base64.b64encode(credentials.encode("ascii")).decode("ascii")
+    try:
+        body: Any = response.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        body = {}
 
-            req = urllib.request.Request(
-                url,
-                data=data,
-                headers={
-                    "Authorization": f"Basic {encoded_credentials}",
-                    "Content-Type": "application/x-www-form-urlencoded"
-                },
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=12) as response:
-                res_body = json.loads(response.read().decode("utf-8"))
-                return {
-                    "status": "sent",
-                    "provider": "twilio_live",
-                    "sid": res_body.get("sid"),
-                    "recipient": cleaned_phone
-                }
-        except urllib.error.HTTPError as http_err:
-            try:
-                err_body = json.loads(http_err.read().decode("utf-8"))
-                err_msg = err_body.get("message", str(http_err))
-                err_code = str(err_body.get("code", ""))
-            except Exception:
-                err_msg = str(http_err)
-                err_code = ""
+    provider_status = str(body.get("status") or "").lower()
+    if provider_status in ("failed", "undelivered"):
+        logger.error("Twilio reported the WhatsApp alert as %s.", provider_status)
+        return _result(
+            "error",
+            "twilio_live",
+            detail=f"Twilio reported the WhatsApp message as {provider_status}.",
+            sid=body.get("sid"),
+            recipient=to_number,
+        )
 
-            logger.error(f"Twilio HTTP Error {http_err.code} ({err_code}): {err_msg}")
-
-            # Twilio Error 21654: ContentSid Required (Meta 24-hour window restriction)
-            if err_code == "21654" or "ContentSid" in err_msg:
-                # Attempt fallback dispatch via Twilio SMS (without whatsapp: prefix)
-                try:
-                    from_clean = re.sub(r"[^\d+]", "", from_number)
-                    sms_url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
-                    sms_data = urllib.parse.urlencode({
-                        "From": from_clean,
-                        "To": cleaned_phone,
-                        "Body": message_body
-                    }).encode("utf-8")
-                    sms_req = urllib.request.Request(
-                        sms_url,
-                        data=sms_data,
-                        headers={
-                            "Authorization": f"Basic {encoded_credentials}",
-                            "Content-Type": "application/x-www-form-urlencoded"
-                        },
-                        method="POST"
-                    )
-                    with urllib.request.urlopen(sms_req, timeout=10) as sms_res:
-                        sms_body = json.loads(sms_res.read().decode("utf-8"))
-                        return {
-                            "status": "sent",
-                            "provider": "twilio_sms_fallback",
-                            "sid": sms_body.get("sid"),
-                            "recipient": cleaned_phone
-                        }
-                except Exception as sms_err:
-                    logger.warning(f"SMS fallback also failed: {sms_err}")
-
-                return {
-                    "status": "error",
-                    "provider": "twilio_live",
-                    "detail": "Twilio Error (21654): WhatsApp 24-hour session expired. Please send 'join <sandbox-word>' or 'Hi' to +14155238886 on WhatsApp to activate your session."
-                }
-
-            return {
-                "status": "error",
-                "provider": "twilio_live",
-                "detail": f"Twilio Error ({err_code}): {err_msg}"
-            }
-
-        except Exception as err:
-            logger.error(f"Failed to dispatch live Twilio WhatsApp message: {err}")
-            return {
-                "status": "error",
-                "provider": "twilio_live",
-                "detail": str(err)
-            }
-
-    # Fallback when credentials are missing in .env
-    logger.info(f"[WHATSAPP SIMULATOR] Destination: {recipient_phone} | Message: {message_body}")
-    return {
-        "status": "warning",
-        "provider": "simulator_fallback",
-        "detail": "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are empty in backend/.env. Please paste your Twilio credentials into backend/.env and save the file."
-    }
-
+    logger.info(
+        "Twilio accepted the WhatsApp alert (sid %s, provider status %s, recipient %s).",
+        body.get("sid") or "n/a",
+        provider_status or "accepted",
+        mask_phone(to_number),
+    )
+    return _result(
+        "sent",
+        "twilio_live",
+        detail=f"Twilio accepted the WhatsApp message (status: {provider_status or 'accepted'}).",
+        sid=body.get("sid"),
+        recipient=to_number,
+    )

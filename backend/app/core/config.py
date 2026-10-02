@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     TWILIO_ACCOUNT_SID: Optional[str] = None
     TWILIO_AUTH_TOKEN: Optional[str] = None
     TWILIO_WHATSAPP_NUMBER: Optional[str] = None
+    # Optional Twilio WhatsApp extras. Both may stay blank for sandbox testing.
+    # TWILIO_CONTENT_SID: approved WhatsApp template, required outside the 24-hour window.
+    # TWILIO_MESSAGING_SERVICE_SID: send from a Messaging Service instead of TWILIO_WHATSAPP_NUMBER.
+    TWILIO_CONTENT_SID: Optional[str] = None
+    TWILIO_MESSAGING_SERVICE_SID: Optional[str] = None
     STRIPE_SECRET_KEY: Optional[str] = None
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
 

@@ -112,9 +112,19 @@ async def send_otp(req: SendOTPRequest):
             "detail": wa_result.get("detail")
         }
 
+    delivered = wa_result.get("status") == "sent"
+    if delivered:
+        otp_message = f"OTP sent to {phone} via WhatsApp!"
+    else:
+        # The simulator and warning paths sent nothing, so never claim a delivery.
+        otp_message = (
+            f"OTP generated for {phone}, but it was not sent: "
+            f"{wa_result.get('detail') or wa_result.get('status')}"
+        )
+
     return {
         "status": "success",
-        "message": f"OTP sent to {phone} via WhatsApp!",
+        "message": otp_message,
         "provider": wa_result.get("provider"),
         "otp_demo": otp_code,
         "detail": wa_result.get("detail")

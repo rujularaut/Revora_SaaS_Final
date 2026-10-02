@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.core.database import get_db
 from app.core.ai import generate_ai_reply
+from app.core.whatsapp import send_whatsapp_alert
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
@@ -155,7 +156,7 @@ async def get_whatsapp_settings(
     if not settings:
         settings = WhatsAppSettings(
             business_id=business.id,
-            phone_number=current_user.phone or "+91 98xxx 12345",
+            phone_number=current_user.phone,
             channel="WhatsApp",
             frequency="Instant",
         )
@@ -207,14 +208,33 @@ async def send_test_whatsapp(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Simulate and log test WhatsApp alert delivery.
+    Dispatch a real test WhatsApp alert through the configured Twilio sender.
+
+    The response keys `success`, `message`, `phone` and `status` are kept for the
+    existing frontend. `success` is true only when the sender reports a real send;
+    simulator, validation and provider errors always report `success: false`.
     """
-    print(f"[WHATSAPP TEST ALERT] Sent to: {req.phone_number} | Message: {req.sample_text}")
+    sample_text = req.sample_text or (
+        "Hello! This is a test alert from Revora SaaS for your Google Reviews."
+    )
+    result = await send_whatsapp_alert(recipient_phone=req.phone_number, message_body=sample_text)
+
+    status_value = result.get("status")
+    delivered = status_value == "sent"
+
+    if delivered:
+        message = f"Test alert accepted by Twilio for {result.get('recipient')}."
+    else:
+        message = result.get("detail") or f"Test alert was not sent (status: {status_value})."
+
     return {
-        "success": True,
-        "message": f"Test alert successfully dispatched to {req.phone_number}.",
-        "phone": req.phone_number,
-        "status": "Delivered (Mock Gateway)",
+        "success": delivered,
+        "message": message,
+        "phone": result.get("recipient") or req.phone_number,
+        "status": status_value,
+        "provider": result.get("provider"),
+        "sid": result.get("sid"),
+        "detail": result.get("detail"),
     }
 
 

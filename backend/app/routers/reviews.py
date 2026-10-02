@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.ai import analyze_review_sentiment, generate_ai_reply
-from app.core.whatsapp import send_whatsapp_alert
+from app.core.whatsapp import normalize_phone_number, send_whatsapp_alert
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
@@ -19,6 +20,8 @@ from app.models.settings import AISettings, WhatsAppSettings
 from app.schemas.review import ReviewCreate, ReviewActionUpdate, ReviewResponse
 
 router = APIRouter(prefix="/reviews", tags=["Reviews & Inbox"])
+
+logger = logging.getLogger(__name__)
 
 
 class BulkReviewActionRequest(BaseModel):
@@ -200,7 +203,11 @@ async def create_review(
         wa_res = await db.execute(wa_stmt)
         wa_settings = wa_res.scalar_one_or_none()
 
-        target_phone = (wa_settings.phone_number if wa_settings and wa_settings.phone_number else current_user.phone) or "+919876543210"
+        configured_phone = (
+            wa_settings.phone_number if wa_settings and wa_settings.phone_number else current_user.phone
+        )
+        # Normalize up-front so an unset/placeholder number is skipped instead of dialed.
+        target_phone = normalize_phone_number(configured_phone)
         if wa_settings and wa_settings.alert_template:
             try:
                 alert_msg = wa_settings.alert_template.format(
@@ -228,10 +235,39 @@ async def create_review(
                 f"Review: \"{req.text or 'No review text'}\"\n"
                 f"Suggested AI Draft: {ai_draft}"
             )
-        try:
-            await send_whatsapp_alert(recipient_phone=target_phone, message_body=alert_msg)
-        except Exception as err:
-            pass
+        if not target_phone:
+            logger.info(
+                "Skipped negative-review WhatsApp alert for location %s (business %s): "
+                "no valid alert phone is configured.",
+                location.id,
+                business.id,
+            )
+        else:
+            # Best-effort dispatch: a WhatsApp problem must never roll back the review
+            # that was just created. Only provider metadata is logged - never the
+            # recipient number, the message body or the review text.
+            try:
+                wa_result = await send_whatsapp_alert(
+                    recipient_phone=target_phone,
+                    message_body=alert_msg,
+                )
+                logger.info(
+                    "Negative-review WhatsApp alert for location %s (business %s) -> "
+                    "status=%s provider=%s sid=%s",
+                    location.id,
+                    business.id,
+                    wa_result.get("status"),
+                    wa_result.get("provider"),
+                    wa_result.get("sid") or "n/a",
+                )
+            except Exception:
+                logger.warning(
+                    "Negative-review WhatsApp alert for location %s (business %s) "
+                    "failed unexpectedly.",
+                    location.id,
+                    business.id,
+                    exc_info=True,
+                )
 
     await db.commit()
     await db.refresh(review)
