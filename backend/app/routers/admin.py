@@ -280,10 +280,12 @@ async def get_admin_locations(
             "location_name": l.name,
             "city": l.city,
             "total_reviews": l_total,
-            "replies_posted": sum(1 for r in l_revs if str(r.reply_status).lower() == "posted"),
+            # Only replies Google actually accepted count as posted; approval alone
+            # does not publish anything while Google Business Profile is disconnected.
+            "replies_posted": sum(1 for r in l_revs if str(r.google_posting_status).upper() == "POSTED"),
             "pending_replies": l_pending,
             "negative_reviews": l_neg,
-            "auto_replies": sum(1 for r in l_revs if str(r.reply_status).lower() == "posted" and str(r.user_action).upper() in {"YES", "EDIT"}),
+            "auto_replies": sum(1 for r in l_revs if str(r.google_posting_status).upper() == "POSTED" and str(r.user_action).upper() in {"YES", "EDIT"}),
             "status": l.status,
         })
     return result

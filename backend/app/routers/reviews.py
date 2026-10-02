@@ -17,6 +17,11 @@ from app.models.business import Business
 from app.models.location import Location
 from app.models.review import Review
 from app.models.settings import AISettings, WhatsAppSettings
+from app.models.whatsapp_alert import (
+    ALERT_EXPIRED,
+    ALERT_OPEN,
+    WhatsAppReviewAlert,
+)
 from app.schemas.review import ReviewCreate, ReviewActionUpdate, ReviewResponse
 
 router = APIRouter(prefix="/reviews", tags=["Reviews & Inbox"])
@@ -62,6 +67,14 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         sentiment_source=r.sentiment_source,
         sentiment_score=r.sentiment_score,
         sentiment_confidence=r.sentiment_confidence,
+        whatsapp_action=r.whatsapp_action,
+        action_status=r.action_status or "WAITING",
+        google_posting_status=r.google_posting_status or "NOT_CONNECTED",
+        # `edited_reply` is only meaningful once the user actually wrote their own
+        # version; an approved Gemini draft is exposed via final_reply_text instead.
+        edited_reply=(
+            r.final_reply_text if r.action_status == "EDITED" else None
+        ),
     )
 
 
@@ -246,11 +259,44 @@ async def create_review(
             # Best-effort dispatch: a WhatsApp problem must never roll back the review
             # that was just created. Only provider metadata is logged - never the
             # recipient number, the message body or the review text.
+            #
+            # `flush()` first so the review has an id to attach the alert to. The alert
+            # row is what lets an inbound YES / EDIT / SKIP resolve back to this exact
+            # review without putting any internal id in the visible message.
             try:
+                await db.flush()
+                alert_row = WhatsAppReviewAlert(
+                    review_id=review.id,
+                    business_id=business.id,
+                    recipient_phone=target_phone,
+                    alert_state=ALERT_OPEN,
+                )
+                db.add(alert_row)
+                await db.flush()
+
+                # {{1}} location, {{2}} customer, {{3}} rating, {{4}} review text,
+                # {{5}} Gemini reply. These are used only when a ContentSid is
+                # configured; otherwise send_whatsapp_alert falls back to a free-form
+                # body, which is what the Twilio sandbox expects.
                 wa_result = await send_whatsapp_alert(
                     recipient_phone=target_phone,
                     message_body=alert_msg,
+                    content_variables={
+                        "1": location.name,
+                        "2": req.reviewer_name,
+                        "3": str(req.rating),
+                        "4": (req.text or "No review text"),
+                        "5": ai_draft,
+                    },
                 )
+                if wa_result.get("status") == "sent":
+                    alert_row.twilio_message_sid = wa_result.get("sid")
+                    alert_row.sent_at = datetime.now(timezone.utc)
+                else:
+                    # Nothing was delivered, so leave no phantom open conversation.
+                    alert_row.alert_state = ALERT_EXPIRED
+                await db.flush()
+
                 logger.info(
                     "Negative-review WhatsApp alert for location %s (business %s) -> "
                     "status=%s provider=%s sid=%s",
@@ -306,19 +352,27 @@ async def perform_review_action(
     action = req.action.upper()
     if action == "YES":
         review.user_action = "YES"
-        review.reply_status = "Posted"
+        review.reply_status = "Approved"
+        review.action_status = "APPROVED"
         review.final_reply_text = req.reply_text or review.ai_draft
+        if not review.final_reply_text:
+            review.final_reply_text = review.ai_draft
     elif action == "EDIT":
         review.user_action = "EDIT"
-        review.reply_status = "Posted"
+        review.reply_status = "Edited"
+        review.action_status = "EDITED"
         review.final_reply_text = req.reply_text or review.ai_draft
         if req.reply_text:
             review.ai_draft = req.reply_text
     elif action == "SKIP":
         review.user_action = "SKIP"
         review.reply_status = "Skipped"
+        review.action_status = "SKIPPED"
     else:
         raise HTTPException(status_code=400, detail="Invalid action. Allowed: YES, EDIT, SKIP")
+
+    # Google Business Profile is not integrated: an approval is recorded, never posted.
+    review.google_posting_status = "NOT_CONNECTED"
 
     await db.commit()
     await db.refresh(review)
@@ -347,12 +401,17 @@ async def perform_bulk_review_action(
     for r in reviews:
         if action == "YES":
             r.user_action = "YES"
-            r.reply_status = "Posted"
+            r.reply_status = "Approved"
+            r.action_status = "APPROVED"
             r.final_reply_text = r.ai_draft
+            # Google Business Profile is not integrated; approval is not a post.
+            r.google_posting_status = "NOT_CONNECTED"
             count += 1
         elif action == "SKIP":
             r.user_action = "SKIP"
             r.reply_status = "Skipped"
+            r.action_status = "SKIPPED"
+            r.google_posting_status = "NOT_CONNECTED"
             count += 1
 
     await db.commit()

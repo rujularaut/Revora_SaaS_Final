@@ -7,6 +7,7 @@ from app.models.base import TimeStampedModel
 if TYPE_CHECKING:
     from app.models.business import Business
     from app.models.location import Location
+    from app.models.whatsapp_alert import WhatsAppReviewAlert
 
 
 class Review(TimeStampedModel):
@@ -32,9 +33,23 @@ class Review(TimeStampedModel):
     sentiment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sentiment_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
+    # --- WhatsApp YES / EDIT / SKIP approval flow -------------------------------
+    # whatsapp_action records the action taken *over WhatsApp* (YES/EDIT/SKIP). It stays
+    # NULL when the review was handled from the dashboard, so the two channels remain
+    # distinguishable without overloading `user_action`.
+    whatsapp_action: Mapped[Optional[str]] = mapped_column(String(20), default=None, nullable=True)
+    # Canonical lifecycle: WAITING -> APPROVED | EDITING -> EDITED | SKIPPED.
+    action_status: Mapped[str] = mapped_column(String(20), default="WAITING", nullable=False)
+    # Google Business Profile is NOT integrated yet. This field is deliberately never
+    # set to POSTED by any code path until that API exists.
+    google_posting_status: Mapped[str] = mapped_column(String(30), default="NOT_CONNECTED", nullable=False)
+
     location_id: Mapped[int] = mapped_column(Integer, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False, index=True)
     business_id: Mapped[int] = mapped_column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Relationships
     location: Mapped["Location"] = relationship("Location", back_populates="reviews")
     business: Mapped["Business"] = relationship("Business", back_populates="reviews")
+    whatsapp_alerts: Mapped[list["WhatsAppReviewAlert"]] = relationship(
+        "WhatsAppReviewAlert", back_populates="review", cascade="all, delete-orphan"
+    )

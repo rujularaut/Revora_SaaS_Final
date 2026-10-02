@@ -4,7 +4,7 @@ import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { AlertTriangle, Clock, Send, CheckCircle2, Loader2 } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { toast } from "sonner";
-import { ReviewItem } from "@/pages/user/Reviews";
+import { ReviewItem, ACTION_STATUS_LABEL } from "@/pages/user/Reviews";
 
 export default function Alerts() {
   const [negatives, setNegatives] = useState<ReviewItem[]>([]);
@@ -32,7 +32,7 @@ export default function Alerts() {
         method: "PUT",
         data: { action: "YES" },
       });
-      toast.success("Apology response sent & negative review marked as resolved!");
+      toast.success("Reply approved and saved. Google posting is not connected yet.");
       setNegatives((prev) => prev.filter((n) => n.id !== id));
     } catch (err: any) {
       toast.error(err.message || "Failed to resolve alert");
@@ -101,7 +101,10 @@ Reply? YES | EDIT | SKIP`}
                 </div>
                 <div className="flex gap-2">
                   <StatusBadge tone="negative">Negative</StatusBadge>
-                  <StatusBadge tone="pending">{n.reply_status === "Posted" ? "Resolved" : "Awaiting reply"}</StatusBadge>
+                  <StatusBadge tone="pending">{ACTION_STATUS_LABEL[n.action_status ?? "WAITING"]}</StatusBadge>
+                  {n.whatsapp_action && (
+                    <StatusBadge tone="pending">via WhatsApp: {n.whatsapp_action}</StatusBadge>
+                  )}
                 </div>
               </div>
 

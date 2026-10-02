@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # TWILIO_MESSAGING_SERVICE_SID: send from a Messaging Service instead of TWILIO_WHATSAPP_NUMBER.
     TWILIO_CONTENT_SID: Optional[str] = None
     TWILIO_MESSAGING_SERVICE_SID: Optional[str] = None
+    # Inbound WhatsApp webhook (YES / EDIT / SKIP approval flow).
+    # Validate the X-Twilio-Signature on the inbound webhook. Keep this true outside
+    # local development; set it to false only to drive the webhook from a local script.
+    TWILIO_WEBHOOK_VALIDATE: bool = True
     STRIPE_SECRET_KEY: Optional[str] = None
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
 

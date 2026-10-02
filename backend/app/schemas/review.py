@@ -3,7 +3,15 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 UserAction = Literal["Pending", "YES", "EDIT", "SKIP"]
-ReplyStatus = Literal["Waiting", "Posted", "Pending", "Skipped", "Failed"]
+# "Approved"/"Editing"/"Edited" were added for the WhatsApp approval flow. Existing
+# members are kept so previously stored rows and the current frontend stay valid.
+ReplyStatus = Literal["Waiting", "Posted", "Pending", "Skipped", "Failed", "Approved", "Editing", "Edited"]
+
+# Canonical review lifecycle exposed to the dashboard.
+ActionStatus = Literal["WAITING", "APPROVED", "EDITING", "EDITED", "SKIPPED"]
+# Google Business Profile is not integrated yet, so POSTED must never be produced.
+GooglePostingStatus = Literal["NOT_CONNECTED", "NOT_AVAILABLE", "PENDING", "POSTED", "FAILED"]
+WhatsAppAction = Literal["YES", "EDIT", "SKIP"]
 
 
 class ReviewBase(BaseModel):
@@ -52,6 +60,12 @@ class ReviewResponse(BaseModel):
     sentiment_source: Optional[str] = None
     sentiment_score: Optional[float] = None
     sentiment_confidence: Optional[float] = None
+    # WhatsApp YES / EDIT / SKIP approval flow. `whatsapp_action` is only set when the
+    # action arrived over WhatsApp; `edited_reply` is only set for the EDIT flow.
+    whatsapp_action: Optional[WhatsAppAction] = None
+    action_status: ActionStatus = "WAITING"
+    google_posting_status: GooglePostingStatus = "NOT_CONNECTED"
+    edited_reply: Optional[str] = None
 
     class Config:
         from_attributes = True

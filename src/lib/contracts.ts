@@ -1,6 +1,18 @@
 export type UserRole = "user" | "admin";
 export type UserAction = "Pending" | "YES" | "EDIT" | "SKIP";
-export type ReplyStatus = "Waiting" | "Posted" | "Pending" | "Skipped" | "Failed";
+export type ReplyStatus = "Waiting" | "Posted" | "Pending" | "Skipped" | "Failed" | "Approved" | "Editing" | "Edited";
+
+/** Canonical review lifecycle shown on the dashboard. */
+export type ActionStatus = "WAITING" | "APPROVED" | "EDITING" | "EDITED" | "SKIPPED";
+
+/**
+ * Google Business Profile is not integrated yet, so the backend only ever writes
+ * NOT_CONNECTED. "POSTED" is reserved for when that API actually exists.
+ */
+export type GooglePostingStatus = "NOT_CONNECTED" | "NOT_AVAILABLE" | "PENDING" | "POSTED" | "FAILED";
+
+/** The action the user chose over WhatsApp (null when handled in the dashboard). */
+export type WhatsAppAction = "YES" | "EDIT" | "SKIP";
 
 export interface ApiError {
   detail: string;
@@ -44,4 +56,10 @@ export interface ReviewResponse {
   location_id: number;
   location_name?: string | null;
   business_id: number;
+
+  // WhatsApp YES / EDIT / SKIP approval flow.
+  whatsapp_action?: WhatsAppAction | null;
+  action_status?: ActionStatus;
+  google_posting_status?: GooglePostingStatus;
+  edited_reply?: string | null;
 }

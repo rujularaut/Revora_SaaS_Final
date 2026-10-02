@@ -22,6 +22,7 @@ from app.routers import (
     billing,
     support,
     offers,
+    webhooks,
 )
 from app.core.bootstrap import ensure_development_admin
 
@@ -50,6 +51,12 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_source VARCHAR(50);"))
         await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_score FLOAT;"))
         await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS sentiment_confidence FLOAT;"))
+
+        # WhatsApp YES / EDIT / SKIP approval flow (all additive and nullable-safe).
+        # `whatsapp_review_alerts` itself is created by metadata.create_all above.
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS whatsapp_action VARCHAR(20);"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS action_status VARCHAR(20) DEFAULT 'WAITING';"))
+        await conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS google_posting_status VARCHAR(30) DEFAULT 'NOT_CONNECTED';"))
 
         # Phase 1 Razorpay columns: `billing_invoices` predates this feature, so it is
         # patched here too (same convention as the columns above) for databases that have
@@ -145,6 +152,8 @@ app.include_router(settings_router.router, prefix=settings.API_V1_STR)
 app.include_router(reviews.router, prefix=settings.API_V1_STR)
 app.include_router(analytics.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
+# Twilio calls this without a bearer token; it authenticates via X-Twilio-Signature.
+app.include_router(webhooks.router, prefix=settings.API_V1_STR)
 
 
 @app.get("/")

@@ -5,6 +5,7 @@ from app.models.business import Business
 from app.models.location import Location
 from app.models.settings import AISettings, WhatsAppSettings
 from app.models.review import Review
+from app.models.whatsapp_alert import WhatsAppReviewAlert
 from app.models.admin import Plan, Coupon
 from app.models.support import SupportTicket
 from app.models.billing import Invoice
@@ -20,6 +21,7 @@ __all__ = [
     "AISettings",
     "WhatsAppSettings",
     "Review",
+    "WhatsAppReviewAlert",
     "Plan",
     "Coupon",
     "SupportTicket",

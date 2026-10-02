@@ -12,3 +12,7 @@ python-multipart>=0.0.9,<1.0.0
 email-validator>=2.0.0,<3.0.0
 razorpay>=1.4.2,<3.0.0
 google-genai>=1.0.0,<3.0.0
+
+# Test-only: lets verify_whatsapp_workflow.py run the acceptance tests against an
+# in-memory SQLite database instead of the development PostgreSQL instance.
+aiosqlite>=0.20.0,<1.0.0

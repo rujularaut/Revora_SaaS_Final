@@ -23,7 +23,13 @@ import {
   RotateCw,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import type { ReplyStatus, UserAction } from "@/lib/contracts";
+import type {
+  ActionStatus,
+  GooglePostingStatus,
+  ReplyStatus,
+  UserAction,
+  WhatsAppAction,
+} from "@/lib/contracts";
 import { toast } from "sonner";
 
 export interface ReviewItem {
@@ -40,7 +46,22 @@ export interface ReviewItem {
   final_reply_text?: string;
   location_id: number;
   location_name?: string;
+  business_id?: number;
+  // WhatsApp YES / EDIT / SKIP approval flow.
+  whatsapp_action?: WhatsAppAction | null;
+  action_status?: ActionStatus;
+  google_posting_status?: GooglePostingStatus;
+  edited_reply?: string | null;
 }
+
+/** Human label for the review lifecycle status. */
+export const ACTION_STATUS_LABEL: Record<ActionStatus, string> = {
+  WAITING: "Waiting for your decision",
+  APPROVED: "Approved",
+  EDITING: "Editing reply",
+  EDITED: "Edited",
+  SKIPPED: "Skipped",
+};
 
 interface LocationOption {
   id: number;
@@ -133,12 +154,13 @@ export default function Reviews() {
       setActive(updated);
 
       if (action === "YES") {
-        toast.success("Reply approved and recorded!");
+        toast.success("Reply approved and saved.");
       } else if (action === "EDIT") {
-        toast.success("Customized reply saved and posted!");
+        toast.success("Customized reply saved.");
       } else if (action === "SKIP") {
         toast.info("Review marked as skipped.");
       }
+      toast.info("Google posting is not connected yet — nothing was published.");
       setActive(null);
     } catch (err: any) {
       toast.error(err.message || "Failed to perform action");

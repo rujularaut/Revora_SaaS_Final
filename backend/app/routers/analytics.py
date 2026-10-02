@@ -59,6 +59,7 @@ async def get_analytics_overview(
             "pending_replies": 0,
             "negative_reviews": 0,
             "replies_posted": 0,
+            "replies_approved": 0,
             "auto_replies": 0,
             "whatsapp_pending": 0,
             "connected_locations": 0,
@@ -101,8 +102,14 @@ async def get_analytics_overview(
     avg_rating = round(sum(r.rating for r in reviews) / total_reviews, 2) if total_reviews > 0 else 5.0
     pending_replies = sum(1 for r in reviews if r.user_action == "Pending" or r.reply_status == "Pending")
     negative_reviews = sum(1 for r in reviews if r.rating <= 2 or r.sentiment == "Negative")
+    # Approved/editing replies, counted separately from what Google actually received.
+    # `auto_replies` therefore stays 0 while Google Business Profile is not connected -
+    # it must never imply that something was published.
+    replies_approved = sum(
+        1 for r in reviews if r.action_status in ("APPROVED", "EDITED")
+    )
     replies_posted = sum(1 for r in reviews if r.reply_status == "Posted" or r.user_action == "YES")
-    auto_replies = sum(1 for r in reviews if r.reply_status == "Posted" and r.user_action == "YES")
+    auto_replies = sum(1 for r in reviews if r.google_posting_status == "POSTED")
     whatsapp_pending = max(0, pending_replies)
 
     # 4. Rating distribution
@@ -203,6 +210,7 @@ async def get_analytics_overview(
         "pending_replies": pending_replies,
         "negative_reviews": negative_reviews,
         "replies_posted": replies_posted,
+        "replies_approved": replies_approved,
         "auto_replies": auto_replies,
         "whatsapp_pending": whatsapp_pending,
         "connected_locations": len([l for l in locations if l.status == "Connected"]),
