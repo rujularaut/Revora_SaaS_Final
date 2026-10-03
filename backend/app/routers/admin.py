@@ -58,7 +58,7 @@ async def ensure_default_plans(db: AsyncSession):
                 is_active=True,
             ),
             Plan(
-                name="Scale",
+                name="Pro",
                 slug="scale",
                 price_inr=9999,
                 price_usd=139,

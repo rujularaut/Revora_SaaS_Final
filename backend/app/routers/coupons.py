@@ -33,7 +33,7 @@ async def ensure_coupons_exist(db: AsyncSession):
             Coupon(code="WELCOME50", discount_text="50% off first month", discount_percent=50, valid_till="31 Dec 2026", uses_count=142, is_active=True),
             Coupon(code="ANNUAL20", discount_text="20% off annual billing", discount_percent=20, valid_till="31 Dec 2026", uses_count=89, is_active=True),
             Coupon(code="FOUNDER100", discount_text="100% off 3-month beta pass", discount_percent=100, valid_till="30 Jun 2026", uses_count=35, is_active=True),
-            Coupon(code="SCALEFAST", discount_text="15% discount on Scale plan", discount_percent=15, valid_till="15 Nov 2026", uses_count=61, is_active=True),
+            Coupon(code="SCALEFAST", discount_text="15% discount on Pro plan", discount_percent=15, valid_till="15 Nov 2026", uses_count=61, is_active=True),
         ]
         db.add_all(defaults)
         await db.commit()

@@ -1,15 +1,88 @@
-import { ReactNode, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate, Navigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
-import { LogOut, Menu, X, Search, Bell } from "lucide-react";
+import { apiClient } from "@/lib/api";
+import type { ReviewResponse } from "@/lib/contracts";
+import { LogOut, Menu, X, Search, Bell, AlertTriangle, Loader2 } from "lucide-react";
 
 export interface NavItem { to: string; label: string; icon: any; }
+
+/** Cap on rows rendered inside the bell dropdown. The badge always shows the full total. */
+const MAX_VISIBLE_NOTIFICATIONS = 5;
+const ALERTS_PATH = "/app/alerts";
+
+function truncate(text: string, max: number) {
+  const clean = (text || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max).trimEnd()}…` : clean;
+}
 
 export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brandSuffix: string }) {
   const [open, setOpen] = useState(false);
   const { name, logout } = useAuth();
   const nav = useNavigate();
+
+  // Admin dashboard keeps the bell inert so the user review-alert endpoint is never hit.
+  const isUserDashboard = brandSuffix !== "Admin";
+
+  const [unresolved, setUnresolved] = useState<ReviewResponse[]>([]);
+  const [bellLoading, setBellLoading] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!isUserDashboard) return;
+    try {
+      setBellLoading(true);
+      const data = await apiClient<ReviewResponse[]>("/reviews/alerts/negative");
+      setUnresolved((data || []).filter((r) => r.action_status === "WAITING"));
+    } catch {
+      // Never surface a toast here: a failing bell must not disturb the dashboard.
+      setUnresolved([]);
+    } finally {
+      setBellLoading(false);
+    }
+  }, [isUserDashboard]);
+
+  // Refresh on mount, and again whenever the user lands back on the dashboard.
+  useEffect(() => {
+    refreshNotifications();
+  }, [refreshNotifications]);
+
+  useEffect(() => {
+    if (!isUserDashboard) return;
+    const onFocus = () => refreshNotifications();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [isUserDashboard, refreshNotifications]);
+
+  // Close on outside click / Escape.
+  useEffect(() => {
+    if (!bellOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (bellRef.current && !bellRef.current.contains(event.target as Node)) setBellOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setBellOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [bellOpen]);
+
+  const closeBell = () => setBellOpen(false);
+  const goToAlerts = () => {
+    closeBell();
+    nav(ALERTS_PATH);
+  };
+
+  const notificationCount = unresolved.length;
+  const visible = unresolved.slice(0, MAX_VISIBLE_NOTIFICATIONS);
+  const badgeLabel = notificationCount > 99 ? "99+" : String(notificationCount);
+
   return (
     <div className="min-h-screen bg-background flex">
       {/* Sidebar */}
@@ -20,7 +93,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
         <div className="p-5 border-b border-sidebar-border flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <span className="size-2.5 rounded-full bg-bloom" />
-            <span className="font-semibold text-sidebar-foreground">Revora</span>
+            <span className="font-semibold text-sidebar-foreground">TickReply</span>
             <span className="text-xs italic font-serif text-muted-foreground">{brandSuffix}</span>
           </Link>
           <button className="lg:hidden p-1" onClick={() => setOpen(false)}><X className="size-4" /></button>
@@ -70,10 +143,92 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
             <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input placeholder="Search reviews, locations, customers…" className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
           </div>
-          <button className="p-1.5 rounded-md hover:bg-secondary relative">
-            <Bell className="size-4" />
-            <span className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive" />
-          </button>
+          <div className="relative" ref={bellRef}>
+            <button
+              type="button"
+              onClick={() => setBellOpen((v) => !v)}
+              aria-label="Notifications"
+              aria-expanded={bellOpen}
+              aria-haspopup="true"
+              className="p-1.5 rounded-md hover:bg-secondary relative"
+            >
+              <Bell className="size-4" />
+              {notificationCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-semibold leading-4 text-center">
+                  {badgeLabel}
+                </span>
+              )}
+            </button>
+
+            {bellOpen && (
+              <div
+                role="dialog"
+                aria-label="Notifications"
+                className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-background shadow-lg overflow-hidden z-50"
+              >
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-border">
+                  <span className="text-sm font-semibold">Notifications</span>
+                  {notificationCount > 0 && (
+                    <span className="text-xs text-muted-foreground">{notificationCount} new</span>
+                  )}
+                </div>
+
+                {bellLoading && unresolved.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    Loading…
+                  </div>
+                ) : visible.length === 0 ? (
+                  <div className="px-4 py-6 text-center space-y-0.5">
+                    <div className="text-sm font-medium">You&apos;re all caught up</div>
+                    <div className="text-xs text-muted-foreground">No new alerts</div>
+                  </div>
+                ) : (
+                  <ul className="max-h-72 overflow-y-auto divide-y divide-border">
+                    {visible.map((review) => (
+                      <li key={review.id}>
+                        <button
+                          type="button"
+                          onClick={goToAlerts}
+                          className="w-full text-left px-4 py-3 hover:bg-secondary/60 transition-colors"
+                        >
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle className="size-4 text-destructive shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <span className="text-sm font-medium truncate">{review.reviewer_name}</span>
+                                <span className="text-xs text-muted-foreground shrink-0">
+                                  {review.rating}★
+                                </span>
+                              </div>
+                              <div className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                                &ldquo;{truncate(review.text, 70)}&rdquo;
+                              </div>
+                              <div className="text-[11px] font-medium text-destructive mt-1">
+                                Needs attention
+                              </div>
+                            </div>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {visible.length > 0 && (
+                  <div className="border-t border-border p-2">
+                    <button
+                      type="button"
+                      onClick={goToAlerts}
+                      className="w-full rounded-md px-3 py-1.5 text-sm font-medium hover:bg-secondary transition-colors"
+                    >
+                      View all alerts
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </header>
         <main className="flex-1 p-4 md:p-8 max-w-[1400px] w-full mx-auto"><Outlet /></main>
       </div>

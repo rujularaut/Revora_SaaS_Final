@@ -48,7 +48,7 @@ export default function AdminPayments() {
 
   const paymentRows = users.slice(0, 8).map((user) => {
     const plan = user.plan || "Growth";
-    const amount = plan === "Scale" ? "₹9,999" : plan === "Starter" ? "₹1,999" : "₹4,999";
+    const amount = plan === "Pro" ? "₹9,999" : plan === "Starter" ? "₹1,999" : "₹4,999";
     const status = user.payment_status || user.status || "Active";
     const createdAt = user.created_at ? new Date(user.created_at).toLocaleDateString("en-IN", {
       day: "numeric",
