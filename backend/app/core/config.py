@@ -5,7 +5,7 @@ from pydantic import model_validator
 
 class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
-    PROJECT_NAME: str = "Revora SaaS Backend"
+    PROJECT_NAME: str = "TickReply SaaS Backend"
     API_V1_STR: str = "/api/v1"
 
     # Database
@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
     EMAILS_FROM_EMAIL: str = "no-reply@revora.ai"
-    EMAILS_FROM_NAME: str = "Revora AI"
+    EMAILS_FROM_NAME: str = "TickReply AI"
 
     # Plug-and-Play API Keys (Optional - dynamic fallbacks applied if omitted)
     OPENAI_API_KEY: Optional[str] = None

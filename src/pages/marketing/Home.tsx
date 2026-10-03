@@ -23,7 +23,7 @@ export default function Home() {
             Reply to Google Reviews <span className="italic">Faster</span> with refined AI
           </h1>
           <p className="mt-7 max-w-2xl mx-auto text-lg leading-relaxed text-muted-foreground">
-            Revora AI helps restaurants, salons, clinics, gyms, and local businesses generate smart review replies, get WhatsApp approval, and post responses automatically.
+            TickReply AI helps restaurants, salons, clinics, gyms, and local businesses generate smart review replies, get WhatsApp approval, and post responses automatically.
           </p>
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link to="/signup" className="inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground px-7 py-3.5 font-medium hover:opacity-90 transition shadow-soft">

@@ -66,7 +66,7 @@ MAX_EDIT_REPLY_CHARS = 4000
 
 _HELP_REPLY = (
     "Send YES, EDIT or SKIP using the buttons on the review alert to choose what "
-    "Revora should do next."
+    "TickReply should do next."
 )
 
 

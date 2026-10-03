@@ -232,7 +232,7 @@ async def create_review(
                 )
             except Exception:
                 alert_msg = (
-                    f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
+                    f"🚨 TICKREPLY URGENT REVIEW ALERT 🚨\n"
                     f"Location: {location.name}\n"
                     f"Customer: {req.reviewer_name}\n"
                     f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
@@ -241,7 +241,7 @@ async def create_review(
                 )
         else:
             alert_msg = (
-                f"🚨 REVORA URGENT REVIEW ALERT 🚨\n"
+                f"🚨 TICKREPLY URGENT REVIEW ALERT 🚨\n"
                 f"Location: {location.name}\n"
                 f"Customer: {req.reviewer_name}\n"
                 f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"

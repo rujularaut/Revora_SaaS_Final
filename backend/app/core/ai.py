@@ -58,7 +58,7 @@ async def generate_ai_reply(
     rating: int,
     customer_name: str = "",
     tone: str = "Warm",
-    business_name: str = "Revora SaaS",
+    business_name: str = "TickReply",
     custom_instructions: Optional[str] = None,
     language_preference: Optional[str] = None,
 ) -> Dict[str, Any]:

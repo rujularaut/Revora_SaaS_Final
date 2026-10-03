@@ -52,7 +52,7 @@ export async function apiClientRaw(endpoint: string, options: RequestOptions = {
   } catch (err: any) {
     throw new ApiRequestError(
       {
-        detail: "Unable to connect to Revora backend API server. Please verify the backend is running.",
+        detail: "Unable to connect to TickReply backend API server. Please verify the backend is running.",
         code: "NETWORK_UNREACHABLE",
       },
       0

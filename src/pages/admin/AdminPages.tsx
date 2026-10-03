@@ -25,7 +25,7 @@ export function AdminBusinesses() {
 
   return (
     <>
-      <PageHeader title="Businesses" subtitle="Every business connected to Revora." />
+      <PageHeader title="Businesses" subtitle="Every business connected to TickReply." />
       <div className="card-soft overflow-hidden">
         {loading ? (
           <div className="flex items-center justify-center p-12 text-muted-foreground">

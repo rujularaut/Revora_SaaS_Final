@@ -274,7 +274,7 @@ export default function Offers() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. REVORA20"
+                    placeholder="e.g. TICKREPLY20"
                     value={newCode}
                     onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                     className="w-full rounded-xl border border-input bg-muted/20 px-3.5 py-2 text-xs font-mono uppercase text-foreground focus:outline-none focus:ring-1 focus:ring-primary"

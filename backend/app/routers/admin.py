@@ -276,7 +276,7 @@ async def get_admin_locations(
 
         result.append({
             "id": l.id,
-            "business_name": b.name if b else "Revora Business",
+            "business_name": b.name if b else "TickReply Business",
             "location_name": l.name,
             "city": l.city,
             "total_reviews": l_total,

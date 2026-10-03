@@ -15,7 +15,7 @@ def send_password_reset_email(
     All credentials and settings are loaded strictly from environment variables via settings.
     """
     display_name = full_name.strip() if full_name and full_name.strip() else "User"
-    subject = f"Password Reset Link for {display_name} — Revora SaaS"
+    subject = f"Password Reset Link for {display_name} — TickReply"
 
     html_body = f"""
     <!DOCTYPE html>
@@ -39,10 +39,10 @@ def send_password_reset_email(
     </head>
     <body>
       <div class="container">
-        <div class="logo">Revora<span>.ai</span></div>
+        <div class="logo">TickReply<span>.ai</span></div>
         <h1>Here is your password reset link, {display_name}</h1>
         <p>Hello <span class="highlight">{display_name}</span>,</p>
-        <p>We received a request to reset your password for your Revora SaaS account (<strong>{to_email}</strong>).</p>
+        <p>We received a request to reset your password for your TickReply account (<strong>{to_email}</strong>).</p>
         <p>Please click the button below to choose a new password. For your security, this reset link will expire in <strong>30 minutes</strong>:</p>
         <div class="btn-container">
           <a href="{reset_url}" class="btn" target="_blank">Reset My Password</a>
@@ -60,11 +60,11 @@ def send_password_reset_email(
     """
 
     plain_text = f"""
-    Revora SaaS — Password Reset Request
+    TickReply — Password Reset Request
     
     Hello {display_name},
     
-    Here is your password reset link for Revora SaaS (associated with {to_email}):
+    Here is your password reset link for TickReply (associated with {to_email}):
     
     {reset_url}
     
@@ -76,7 +76,7 @@ def send_password_reset_email(
     smtp_user = (settings.SMTP_USER or "").strip()
     smtp_password = (settings.SMTP_PASSWORD or "").replace(" ", "").strip()
     from_email = (settings.EMAILS_FROM_EMAIL or smtp_user or "no-reply@revora.ai").strip()
-    from_name = settings.EMAILS_FROM_NAME or "Revora AI"
+    from_name = settings.EMAILS_FROM_NAME or "TickReply AI"
 
     if not smtp_user or not smtp_password:
         print(f"[SMTP WARNING] SMTP_USER or SMTP_PASSWORD is not set in .env. Email to {to_email} skipped.")

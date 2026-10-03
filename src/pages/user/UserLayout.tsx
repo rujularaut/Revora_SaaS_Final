@@ -1,5 +1,5 @@
 import { DashboardShell, NavItem, RoleGuard } from "@/components/dashboard/DashboardShell";
-import { LayoutDashboard, Star, MapPin, Bot, FileText, Wand2, Bell, ShieldCheck, MessageSquare, BarChart3, CreditCard, Tag, Settings, LifeBuoy } from "lucide-react";
+import { LayoutDashboard, Star, MapPin, Bot, FileText, Wand2, Bell, ShieldCheck, MessageSquare, BarChart3, CreditCard, Settings, LifeBuoy } from "lucide-react";
 
 const items: NavItem[] = [
   
@@ -13,7 +13,6 @@ const items: NavItem[] = [
   { to: "/app/whatsapp", label: "WhatsApp Settings", icon: MessageSquare },
   { to: "/app/analytics", label: "Analytics", icon: BarChart3 },
   { to: "/app/billing", label: "Billing & Plans", icon: CreditCard },
-  { to: "/app/offers", label: "Offers", icon: Tag },
   { to: "/app/settings", label: "Settings", icon: Settings },
   { to: "/app/support", label: "Support", icon: LifeBuoy },
 ];

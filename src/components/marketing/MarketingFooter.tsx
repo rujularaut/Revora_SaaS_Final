@@ -7,7 +7,7 @@ export default function MarketingFooter() {
         <div>
           <div className="flex items-center gap-2 mb-3">
             <span className="size-2.5 rounded-full bg-bloom" />
-            <span className="font-semibold">Revora AI</span>
+            <span className="font-semibold">TickReply AI</span>
           </div>
           <p className="text-muted-foreground leading-relaxed">AI-powered Google review replies with WhatsApp approval, built for small businesses.</p>
         </div>
@@ -38,7 +38,7 @@ export default function MarketingFooter() {
       </div>
       <div className="border-t border-border/60">
         <div className="container py-6 text-xs text-muted-foreground flex justify-between">
-          <span>© 2026 Revora AI</span>
+          <span>© 2026 TickReply AI</span>
           <span className="italic font-serif">Reply, refined.</span>
         </div>
       </div>

@@ -89,7 +89,7 @@ export default function Support() {
         <Channel
           icon={Mail}
           label="Official Email Desk"
-          value="support@revora.ai"
+          value="support@tickreply.ai"
           sub="Tickets answered 24/7"
         />
         <Channel

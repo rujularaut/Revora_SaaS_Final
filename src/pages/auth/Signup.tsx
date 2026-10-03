@@ -196,7 +196,7 @@ export default function Signup() {
         businessCategory: form.businessCategory,
       });
 
-      toast.success("Account created & phone verified! Welcome to Revora.");
+      toast.success("Account created & phone verified! Welcome to TickReply.");
       navigate("/app");
     } catch (err: any) {
       toast.error(err.message || "Failed to create account. Please try again.");

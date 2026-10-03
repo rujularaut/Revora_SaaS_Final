@@ -7,8 +7,15 @@ import { apiClient, apiClientRaw } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatCurrencyPrice, getCountryByName } from "@/lib/countries";
 import { toast } from "sonner";
+import AvailableOffers from "@/components/billing/AvailableOffers";
 
 const RAZORPAY_CHECKOUT_URL = "https://checkout.razorpay.com/v1/checkout.js";
+
+/**
+ * User-facing Billing shows only these two plans. Other plans (e.g. Starter, Scale)
+ * still exist in the backend and remain usable via the API — this is a UI restriction only.
+ */
+const BILLING_PLAN_SLUGS = ["growth", "scale"];
 
 interface PlanItem {
   id: string;
@@ -169,7 +176,11 @@ export default function Billing() {
     toast.info("Coupon removed.");
   };
 
+  // Show only the plans the user is meant to see; keep backend order.
+  const visiblePlans = plans.filter((p) => p.is_active && BILLING_PLAN_SLUGS.includes(p.slug));
+
   const currentPlanSlug = user?.currentPlanSlug || "starter";
+  // Current subscription may legitimately be a plan that is not shown in the grid.
   const currentPlan = plans.find((p) => p.slug === currentPlanSlug) || plans[0] || null;
 
   // Razorpay settles in INR (Phase 1), so the checkout preview always shows the INR price.
@@ -211,7 +222,7 @@ export default function Billing() {
         amount: order.amount,
         currency: order.currency,
         order_id: order.order_id,
-        name: "Revora AI",
+        name: "TickReply AI",
         description: `${selectedPlanForUpgrade.name} Plan (${order.billing_cycle})`,
         image: undefined,
         prefill: order.prefill,
@@ -393,8 +404,8 @@ export default function Billing() {
             <Loader2 className="size-6 animate-spin mr-2" /> Loading plans & pricing...
           </div>
         ) : (
-          <div className="grid md:grid-cols-3 gap-6 items-stretch">
-            {plans.map((p) => {
+          <div className="grid md:grid-cols-2 gap-6 items-stretch">
+            {visiblePlans.map((p) => {
               const isCurrent = p.slug === currentPlanSlug;
               const isPopular = p.slug === "growth";
               const priceInfo = formatCurrencyPrice(p.price_inr, p.price_usd, user?.country || "India");
@@ -422,7 +433,7 @@ export default function Billing() {
 
                   <h3 className="font-serif text-2xl font-semibold">{p.name}</h3>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {p.slug === "starter" ? "For single-outlet businesses" : p.slug === "growth" ? "For scaling multi-location brands" : "For enterprise chains & franchises"}
+                    {p.slug === "growth" ? "For scaling multi-location brands" : "For enterprise chains & franchises"}
                   </p>
 
                   <div className="mt-5">
@@ -479,7 +490,9 @@ export default function Billing() {
         )}
       </div>
 
-      {/* Invoices and Billing History */}
+        <AvailableOffers />
+
+        {/* Invoices and Billing History */}
       <div className="card-soft p-6 mb-10">
         <div className="flex items-center justify-between mb-4">
           <div>

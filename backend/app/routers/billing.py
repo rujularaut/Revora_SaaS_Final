@@ -566,7 +566,7 @@ async def download_invoice_pdf(
 <body>
     <div class="header">
         <div>
-            <div class="logo">REVORA AI</div>
+            <div class="logo">TICKREPLY AI</div>
             <div style="font-size: 12px; color: #64748b; margin-top: 4px;">Automated Review & Customer Growth Platform</div>
         </div>
         <div>
@@ -614,8 +614,8 @@ async def download_invoice_pdf(
     </table>
 
     <div class="footer">
-        Thank you for trusting Revora AI to power your business growth.<br>
-        Questions? Contact support@revora.ai
+        Thank you for trusting TickReply to power your business growth.<br>
+        Questions? Contact support@tickreply.ai
     </div>
 </body>
 </html>"""

@@ -8,7 +8,7 @@ export default function About() {
           Every review is a customer reaching out. Most users we met were overwhelmed — replying to reviews felt like another chore on a never-ending list, and silence was costing them stars.
         </p>
         <p>
-          Revora AI was built to give users back their time without giving up their voice. Our AI drafts thoughtful, brand-aligned responses; you approve them in a tap on WhatsApp.
+          TickReply AI was built to give users back their time without giving up their voice. Our AI drafts thoughtful, brand-aligned responses; you approve them in a tap on WhatsApp.
         </p>
         <p>
           We believe technology should feel like a calm, capable assistant — not another notification. That's the standard we hold ourselves to.

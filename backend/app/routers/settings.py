@@ -40,7 +40,7 @@ class AIPreviewRequest(BaseModel):
 
 class WhatsAppTestRequest(BaseModel):
     phone_number: str = Field(min_length=5)
-    sample_text: Optional[str] = "Hello! This is a test alert from Revora SaaS for your Google Reviews."
+    sample_text: Optional[str] = "Hello! This is a test alert from TickReply for your Google Reviews."
 
 
 @router.get("/ai", response_model=AISettingsResponse)
@@ -215,7 +215,7 @@ async def send_test_whatsapp(
     simulator, validation and provider errors always report `success: false`.
     """
     sample_text = req.sample_text or (
-        "Hello! This is a test alert from Revora SaaS for your Google Reviews."
+        "Hello! This is a test alert from TickReply for your Google Reviews."
     )
     result = await send_whatsapp_alert(recipient_phone=req.phone_number, message_body=sample_text)
 

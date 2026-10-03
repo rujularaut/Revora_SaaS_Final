@@ -20,7 +20,7 @@ export function AuthShell({
         className="absolute top-8 left-8 flex items-center gap-2 hover:opacity-80 transition"
       >
         <span className="size-2.5 rounded-full bg-bloom" />
-        <span className="font-semibold">Revora</span>
+        <span className="font-semibold">TickReply</span>
         <span className="italic font-serif text-sm opacity-70">AI</span>
       </Link>
 

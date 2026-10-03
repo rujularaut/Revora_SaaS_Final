@@ -100,7 +100,7 @@ async def send_otp(req: SendOTPRequest):
     OTP_CACHE[phone] = {"otp": otp_code, "expires_at": expires}
 
     # Dispatch via Twilio WhatsApp / SMS
-    msg_body = f"🔐 Your Revora AI verification OTP is: {otp_code}. Valid for 10 minutes. Do not share this code."
+    msg_body = f"🔐 Your TickReply verification OTP is: {otp_code}. Valid for 10 minutes. Do not share this code."
     wa_result = await send_whatsapp_alert(phone, msg_body)
 
     if wa_result.get("status") == "error":

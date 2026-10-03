@@ -26,11 +26,11 @@ export default function AdminLogin() {
   };
 
   return (
-    <AuthShell title="Admin console" subtitle="Restricted access for Revora staff."
+    <AuthShell title="Admin console" subtitle="Restricted access for TickReply staff."
       footer={<><Link to="/login" className="text-foreground underline">User sign in</Link></>}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="card-soft p-3 flex items-center gap-3 text-xs text-muted-foreground bg-secondary/40">
-          <ShieldCheck className="size-4 text-bloom" /> Sign in with an authorized Revora account.
+          <ShieldCheck className="size-4 text-bloom" /> Sign in with an authorized TickReply account.
         </div>
         <Field label="Admin email" type="email" value={email} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setEmail(event.target.value)} required />
         <Field label="Password" type="password" value={password} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)} required />

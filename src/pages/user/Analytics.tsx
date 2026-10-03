@@ -84,7 +84,7 @@ export default function Analytics() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `revora_reputation_analytics_${selectedDays || "all"}days.csv`);
+    link.setAttribute("download", `tickreply_reputation_analytics_${selectedDays || "all"}days.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
