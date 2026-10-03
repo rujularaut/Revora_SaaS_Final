@@ -11,7 +11,7 @@ export default function WhatsAppSettings() {
   const [frequency, setFrequency] = useState("Instant");
   const [channel, setChannel] = useState("WhatsApp");
   const [alertTemplate, setAlertTemplate] = useState(
-    "🚨 REVORA URGENT REVIEW ALERT 🚨\nLocation: {location}\nCustomer: {customer}\nRating: {rating}/5 stars\nReview: \"{review_text}\"\nSuggested AI Draft: {ai_reply}"
+    "🚨 TICKREPLY URGENT REVIEW ALERT 🚨\nLocation: {location}\nCustomer: {customer}\nRating: {rating}/5 stars\nReview: \"{review_text}\"\nSuggested AI Draft: {ai_reply}"
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -25,7 +25,9 @@ export default function WhatsAppSettings() {
         if (data) {
           if (data.phone_number) setPhone(data.phone_number);
           if (data.frequency) setFrequency(data.frequency);
-          if (data.channel) setChannel(data.channel);
+          // SMS is no longer offered in this tab; ignore any previously saved
+          // value so the channel control never renders with nothing selected.
+          if (data.channel === "WhatsApp") setChannel(data.channel);
           if (data.alert_template) setAlertTemplate(data.alert_template);
         }
       } catch (err: any) {
@@ -118,7 +120,7 @@ export default function WhatsAppSettings() {
           <div>
             <label className="text-xs font-semibold text-muted-foreground">Notification Channel</label>
             <div className="mt-2 flex gap-2">
-              {["WhatsApp", "SMS"].map((c) => (
+              {["WhatsApp"].map((c) => (
                 <button
                   key={c}
                   type="button"
@@ -199,7 +201,7 @@ export default function WhatsAppSettings() {
                     R
                   </div>
                   <div>
-                    <div className="font-bold text-zinc-900 dark:text-zinc-100 text-xs">Revora AI Assistant</div>
+                    <div className="font-bold text-zinc-900 dark:text-zinc-100 text-xs">TickReply AI Assistant</div>
                     <div className="text-[10px] text-zinc-500">Official Business Bot</div>
                   </div>
                 </div>
