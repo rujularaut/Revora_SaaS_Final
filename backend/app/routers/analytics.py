@@ -15,6 +15,35 @@ from app.models.settings import AISettings, WhatsAppSettings
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
+# Seeded defaults for AISettings, mirroring app.models.settings.AISettings. Merely
+# *having* an AI settings row proves nothing: GET /settings/ai creates one with
+# exactly these defaults the first time the page is opened. Real customisation is a
+# deviation from them.
+_AI_SETTINGS_DEFAULTS = {
+    "default_tone": "Warm",
+    "custom_instructions": (
+        "Always thank customers warmly, keep replies short, and mention our business name."
+    ),
+    "language_preference": "Auto-detect",
+    "automation_mode": "Safe",
+}
+
+
+def _is_ai_customized(settings: Optional[AISettings]) -> bool:
+    """True once any AI setting differs from its seeded default.
+
+    Testing the tone alone would miss a business that only wrote custom brand
+    instructions, or changed automation mode / language preference - all of which are
+    genuine customisation of the AI voice.
+    """
+    if settings is None:
+        return False
+    return any(
+        getattr(settings, field, None) != default
+        for field, default in _AI_SETTINGS_DEFAULTS.items()
+    )
+
+
 @router.get("/overview")
 async def get_analytics_overview(
     days: Optional[int] = Query(default=None, description="Filter metrics by last N days (7, 30, 90, 365)"),
@@ -48,9 +77,26 @@ async def get_analytics_overview(
     wa_res = await db.execute(wa_stmt)
     wa_settings = wa_res.scalar_one_or_none()
 
-    has_locations = len(locations) > 0
-    has_ai_customized = bool(ai_settings and ai_settings.default_tone != "Warm")
-    has_whatsapp_phone = bool(wa_settings and wa_settings.phone_number and not wa_settings.phone_number.startswith("+91 98xxx"))
+    connected_locations = [l for l in locations if l.status == "Connected"]
+
+    # --- Onboarding flags: derived from persisted state only --------------------
+    # A Location row is auto-created at signup and `status` defaults to "Connected",
+    # so "a location exists" is not proof of a Google connection. `status` is the
+    # persisted connection flag (writable via PUT /locations/{id}), so require a
+    # location that is actually Connected.
+    has_google_connection = len(connected_locations) > 0
+
+    has_ai_customized = _is_ai_customized(ai_settings)
+
+    # phone_number is pre-filled with the signup phone on account creation and again
+    # by GET /settings/whatsapp, so its mere presence proves nothing. The only writer
+    # that bumps `updated_at` is PUT /settings/whatsapp, so "the user actually saved an
+    # alert phone in Settings" is: a real number, written after the row was created.
+    has_whatsapp_phone = bool(
+        wa_settings
+        and (wa_settings.phone_number or "").strip()
+        and wa_settings.updated_at > wa_settings.created_at
+    )
 
     if not loc_ids:
         return {
@@ -82,9 +128,10 @@ async def get_analytics_overview(
             "locations_performance": [],
             "recent_activity": [],
             "onboarding": {
-                "connect_google": has_locations,
+                "connect_google": has_google_connection,
                 "customize_ai": has_ai_customized,
                 "setup_whatsapp": has_whatsapp_phone,
+                # No locations means no reviews exist, so no reply can be complete.
                 "first_reply": False,
             },
         }
@@ -213,7 +260,7 @@ async def get_analytics_overview(
         "replies_approved": replies_approved,
         "auto_replies": auto_replies,
         "whatsapp_pending": whatsapp_pending,
-        "connected_locations": len([l for l in locations if l.status == "Connected"]),
+        "connected_locations": len(connected_locations),
         "total_locations": len(locations),
         "avg_response_time": "18m" if replies_posted > 0 else "—",
         "rating_distribution": rating_distribution,
@@ -222,9 +269,10 @@ async def get_analytics_overview(
         "locations_performance": locations_perf,
         "recent_activity": recent_activity,
         "onboarding": {
-            "connect_google": has_locations,
+            "connect_google": has_google_connection,
             "customize_ai": has_ai_customized,
             "setup_whatsapp": has_whatsapp_phone,
+            # Action-based, never draft-based: an AI draft alone is not a reply.
             "first_reply": replies_posted > 0,
         },
     }

@@ -537,6 +537,95 @@ async def test_edge_cases(client, sessionmaker, business_id: int, location_id: i
     check("an unknown sender returns 200 without error", stranger.status_code == 200)
 
 
+async def test_auto_mode_approval(sessionmaker, business_id: int, location_id: int):
+    """Auto mode records a LOCAL approval only.
+
+    Google Business Profile posting is not implemented, so an auto-approved review
+    must never claim the reply was published. This guards the regression where
+    create_review marked such reviews as reply_status="Posted" while nothing was
+    ever sent to Google.
+    """
+
+    async def fake_reply(**kwargs):
+        return {"reply": AI_DRAFT, "engine": "gemini", "model": "test-model",
+                "tone": "Warm", "status": "ok"}
+
+    async def fake_sentiment(**kwargs):
+        from app.core.gemini_client import SentimentResult
+        return SentimentResult(
+            sentiment="Positive", score=0.9, confidence=0.9,
+            source="rating", model="test-model", status="generated",
+        )
+
+    async with sessionmaker() as db:
+        location = await db.get(Location, location_id)
+        previous_mode = location.auto_reply_mode
+        location.auto_reply_mode = "Auto"
+        await db.commit()
+
+    saved = (reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment)
+    reviews_router.generate_ai_reply = fake_reply
+    reviews_router.analyze_review_sentiment = fake_sentiment
+    try:
+        async with sessionmaker() as db:
+            user_result = await db.execute(
+                select(User).options(selectinload(User.businesses))
+            )
+            user = user_result.scalars().first()
+            req = reviews_router.CreateManualReviewRequest(
+                location_id=location_id,
+                reviewer_name=CUSTOMER,
+                rating=5,
+                text=REVIEW_TEXT,
+            )
+            created = await reviews_router.create_review(req, user, db)
+            review_id = created.id
+    finally:
+        reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
+
+    review = await load_review(sessionmaker, review_id)
+    check("AUTO: the AI draft was still generated and stored", review.ai_draft == AI_DRAFT)
+    check("AUTO: the review is locally approved",
+          review.user_action == "YES" and review.action_status == "APPROVED")
+    check("AUTO: reply_status is Approved, never Posted", review.reply_status == "Approved")
+    check("AUTO: reply_status does not claim a Google post", review.reply_status != "Posted")
+    check("AUTO: google_posting_status stays NOT_CONNECTED",
+          review.google_posting_status == "NOT_CONNECTED")
+    check("AUTO: the approved draft became the final reply",
+          review.final_reply_text == AI_DRAFT)
+
+    # A low rating on the same Auto location must not auto-approve.
+    saved = (reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment)
+    reviews_router.generate_ai_reply = fake_reply
+    reviews_router.analyze_review_sentiment = fake_sentiment
+    try:
+        async with sessionmaker() as db:
+            user_result = await db.execute(
+                select(User).options(selectinload(User.businesses))
+            )
+            user = user_result.scalars().first()
+            low_req = reviews_router.CreateManualReviewRequest(
+                location_id=location_id,
+                reviewer_name=CUSTOMER,
+                rating=2,
+                text=REVIEW_TEXT,
+            )
+            low_created = await reviews_router.create_review(low_req, user, db)
+            low_id = low_created.id
+    finally:
+        reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
+
+    low = await load_review(sessionmaker, low_id)
+    check("AUTO: a low rating still waits for a human decision",
+          low.user_action == "Pending" and low.action_status == "WAITING"
+          and low.reply_status == "Waiting" and low.final_reply_text is None)
+
+    async with sessionmaker() as db:
+        location = await db.get(Location, location_id)
+        location.auto_reply_mode = previous_mode
+        await db.commit()
+
+
 def test_no_google_call():
     """No module may talk to a Google Business Profile API, or write POSTED."""
     from app.core import whatsapp_workflow
@@ -596,6 +685,8 @@ async def run(postgres: bool) -> int:
             await test_c_skip(client, sessionmaker, business_id, location_id)
             print("\n--- Edge cases, association and replay safety ---")
             await test_edge_cases(client, sessionmaker, business_id, location_id)
+            print("\n--- Auto mode approval (no Google posting) ---")
+            await test_auto_mode_approval(sessionmaker, business_id, location_id)
     finally:
         patch["restore"]()
         logging.getLogger().removeHandler(capture)

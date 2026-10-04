@@ -133,7 +133,7 @@ def is_gemini_configured() -> bool:
 
 
 def get_gemini_model() -> str:
-    return (settings.GEMINI_MODEL or "").strip() or "gemini-3.8-flash"
+    return (settings.GEMINI_MODEL or "").strip() or "gemini-3.5-flash-lite"
 
 
 def get_gemini_client():

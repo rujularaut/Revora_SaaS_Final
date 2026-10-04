@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { StatCard, PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
@@ -31,7 +31,7 @@ interface AnalyticsData {
 }
 
 export default function Overview() {
-  const { name, user } = useAuth();
+  const { name } = useAuth();
   const navigate = useNavigate();
   const firstName = name ? name.split(" ")[0] : "there";
 
@@ -39,23 +39,37 @@ export default function Overview() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadAnalytics = async (showToast = false) => {
+  const loadAnalytics = useCallback(async (showToast = false) => {
     try {
       if (showToast) setRefreshing(true);
       const res = await apiClient<AnalyticsData>("/analytics/overview");
       setData(res);
       if (showToast) toast.success("Dashboard metrics refreshed!");
     } catch (err) {
+      // Keep whatever is already on screen; the page must never crash on a failed
+      // refresh, and the onboarding flags simply stay as last known.
       console.error("Failed to load analytics overview:", err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadAnalytics();
-  }, []);
+  }, [loadAnalytics]);
+
+  // Re-fetch when the window regains focus so a setup action finished elsewhere (or
+  // a browser-back navigation) is reflected without a full page reload. This mirrors
+  // the focus-refresh DashboardShell already uses for the notification bell, so it
+  // adds no polling, no new dependency and no new state store.
+  useEffect(() => {
+    const onFocus = () => {
+      loadAnalytics();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadAnalytics]);
 
   const totalReviews = data?.total_reviews ?? 0;
   const avgRating = data?.average_rating ? data.average_rating.toFixed(2) : "5.0";
@@ -71,12 +85,15 @@ export default function Overview() {
   const distData = data?.rating_distribution || [];
   const activityList = data?.recent_activity || [];
 
+  // Every flag comes from the server's /analytics/overview calculation. No local
+  // fallbacks: those previously guessed from placeholder values (e.g. the signup
+  // phone number) and could contradict what is actually stored in the database.
   const onboardingSteps = [
     { label: "Create Account & Business", done: true, link: "/app/settings" },
-    { label: "Connect Business Location", done: data?.onboarding?.connect_google ?? totalLocs > 0, link: "/app/locations" },
-    { label: "Tune AI Reply Voice & Tone", done: data?.onboarding?.customize_ai ?? false, link: "/app/ai-replies" },
-    { label: "Setup WhatsApp Notification Phone", done: data?.onboarding?.setup_whatsapp ?? !!user?.phone, link: "/app/whatsapp" },
-    { label: "Approve or Post First Review Reply", done: data?.onboarding?.first_reply ?? repliesPosted > 0, link: "/app/reviews" },
+    { label: "Connect Business Location", done: !!data?.onboarding?.connect_google, link: "/app/locations" },
+    { label: "Tune AI Reply Voice & Tone", done: !!data?.onboarding?.customize_ai, link: "/app/ai-replies" },
+    { label: "Setup WhatsApp Notification Phone", done: !!data?.onboarding?.setup_whatsapp, link: "/app/whatsapp" },
+    { label: "Approve or Post First Review Reply", done: !!data?.onboarding?.first_reply, link: "/app/reviews" },
   ];
 
   const completedSteps = onboardingSteps.filter((s) => s.done).length;

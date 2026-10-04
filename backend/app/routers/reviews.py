@@ -176,10 +176,15 @@ async def create_review(
 
     initials = "".join([part[0].upper() for part in req.reviewer_name.split()[:2]]) or "CU"
 
-    # Check auto-reply mode
+    # Check auto-reply mode.
+    # Google Business Profile posting is not implemented, so "Auto" records a LOCAL
+    # approval of the AI draft only. It must mirror the manual YES path exactly
+    # (reviews.perform_review_action) and must never claim the reply was published.
     auto_reply = location.auto_reply_mode == "Auto" and req.rating >= 4
     user_action = "YES" if auto_reply else "Pending"
-    reply_status = "Posted" if auto_reply else "Waiting"
+    reply_status = "Approved" if auto_reply else "Waiting"
+    action_status = "APPROVED" if auto_reply else "WAITING"
+    google_posting_status = "NOT_CONNECTED"
 
     review = Review(
         reviewer_name=req.reviewer_name.strip(),
@@ -191,6 +196,8 @@ async def create_review(
         ai_draft=ai_draft,
         user_action=user_action,
         reply_status=reply_status,
+        action_status=action_status,
+        google_posting_status=google_posting_status,
         final_reply_text=ai_draft if auto_reply else None,
         ai_engine=ai_result.get("engine"),
         ai_model=ai_result.get("model"),

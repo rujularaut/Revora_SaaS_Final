@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: Optional[str] = None
     # Gemini AI (Phase 1). The default is a specific stable model id (not the
     # auto-updating `gemini-flash-latest` alias) so behaviour cannot shift silently.
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_TIMEOUT_SECONDS: int = 20
     GEMINI_TEMPERATURE: float = 0.7
     TWILIO_ACCOUNT_SID: Optional[str] = None
