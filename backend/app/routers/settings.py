@@ -1,0 +1,272 @@
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from app.core.database import get_db
+from app.core.ai import generate_ai_reply
+from app.core.whatsapp import send_whatsapp_alert
+from app.routers.auth import get_current_user
+from app.models.user import User
+from app.models.business import Business
+from app.models.settings import AISettings, WhatsAppSettings
+from app.schemas.settings import (
+    AISettingsUpdate,
+    AISettingsResponse,
+    WhatsAppSettingsUpdate,
+    WhatsAppSettingsResponse,
+)
+
+router = APIRouter(prefix="/settings", tags=["Settings"])
+
+
+class UpdateBusinessRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    category: Optional[str] = Field(default=None, max_length=100)
+    address: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    website: Optional[str] = Field(default=None, max_length=255)
+
+
+class AIPreviewRequest(BaseModel):
+    tone: str = Field(default="Warm")
+    review_text: str = Field(default="The ambience was great and the food was delicious! Service was slightly slow though.")
+    reviewer_name: str = Field(default="Rahul Sharma")
+    rating: int = Field(default=4)
+    custom_instructions: Optional[str] = None
+    language_preference: Optional[str] = "Auto-detect"
+
+
+class WhatsAppTestRequest(BaseModel):
+    phone_number: str = Field(min_length=5)
+    sample_text: Optional[str] = "Hello! This is a test alert from TickReply for your Google Reviews."
+
+
+@router.get("/ai", response_model=AISettingsResponse)
+async def get_ai_settings(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get AI voice, brand instructions, and automation settings for the business.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(AISettings).where(AISettings.business_id == business.id)
+    result = await db.execute(stmt)
+    settings = result.scalar_one_or_none()
+
+    if not settings:
+        settings = AISettings(
+            business_id=business.id,
+            default_tone="Warm",
+            custom_instructions="Always thank customers warmly, keep replies short, and mention our business name.",
+            language_preference="Auto-detect",
+            automation_mode="Safe",
+        )
+        db.add(settings)
+        await db.commit()
+        await db.refresh(settings)
+
+    return settings
+
+
+@router.put("/ai", response_model=AISettingsResponse)
+async def update_ai_settings(
+    req: AISettingsUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update AI voice, tone, and brand instructions.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(AISettings).where(AISettings.business_id == business.id)
+    result = await db.execute(stmt)
+    settings = result.scalar_one_or_none()
+
+    if not settings:
+        settings = AISettings(business_id=business.id)
+        db.add(settings)
+
+    if req.default_tone is not None:
+        settings.default_tone = req.default_tone
+    if req.custom_instructions is not None:
+        settings.custom_instructions = req.custom_instructions
+    if req.language_preference is not None:
+        settings.language_preference = req.language_preference
+    if req.automation_mode is not None:
+        settings.automation_mode = req.automation_mode
+
+    await db.commit()
+    await db.refresh(settings)
+    return settings
+
+
+@router.post("/ai/preview")
+async def preview_ai_generation(
+    req: AIPreviewRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Generate a dynamic AI reply preview based on current tone settings and sample review.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    biz_name = business.name if business else "our team"
+    result = await generate_ai_reply(
+        review_text=req.review_text,
+        rating=req.rating,
+        customer_name=req.reviewer_name,
+        tone=req.tone,
+        business_name=biz_name,
+        custom_instructions=req.custom_instructions,
+        language_preference=req.language_preference,
+    )
+
+    return {
+        "reviewer_name": req.reviewer_name,
+        "tone": req.tone,
+        "generated_draft": result["reply"],
+        "mode": "Dynamic AI Engine",
+    }
+
+
+@router.get("/whatsapp", response_model=WhatsAppSettingsResponse)
+async def get_whatsapp_settings(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get WhatsApp alert preferences.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
+    result = await db.execute(stmt)
+    settings = result.scalar_one_or_none()
+
+    if not settings:
+        settings = WhatsAppSettings(
+            business_id=business.id,
+            phone_number=current_user.phone,
+            channel="WhatsApp",
+            frequency="Instant",
+        )
+        db.add(settings)
+        await db.commit()
+        await db.refresh(settings)
+
+    return settings
+
+
+@router.put("/whatsapp", response_model=WhatsAppSettingsResponse)
+async def update_whatsapp_settings(
+    req: WhatsAppSettingsUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update WhatsApp phone and frequency.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+
+    stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
+    result = await db.execute(stmt)
+    settings = result.scalar_one_or_none()
+
+    if not settings:
+        settings = WhatsAppSettings(business_id=business.id)
+        db.add(settings)
+
+    if req.phone_number is not None:
+        settings.phone_number = req.phone_number
+    if req.channel is not None:
+        settings.channel = req.channel
+    if req.frequency is not None:
+        settings.frequency = req.frequency
+    if req.alert_template is not None:
+        settings.alert_template = req.alert_template
+
+    await db.commit()
+    await db.refresh(settings)
+    return settings
+
+
+@router.post("/whatsapp/test")
+async def send_test_whatsapp(
+    req: WhatsAppTestRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Dispatch a real test WhatsApp alert through the configured Twilio sender.
+
+    The response keys `success`, `message`, `phone` and `status` are kept for the
+    existing frontend. `success` is true only when the sender reports a real send;
+    simulator, validation and provider errors always report `success: false`.
+    """
+    sample_text = req.sample_text or (
+        "Hello! This is a test alert from TickReply for your Google Reviews."
+    )
+    result = await send_whatsapp_alert(recipient_phone=req.phone_number, message_body=sample_text)
+
+    status_value = result.get("status")
+    delivered = status_value == "sent"
+
+    if delivered:
+        message = f"Test alert accepted by Twilio for {result.get('recipient')}."
+    else:
+        message = result.get("detail") or f"Test alert was not sent (status: {status_value})."
+
+    return {
+        "success": delivered,
+        "message": message,
+        "phone": result.get("recipient") or req.phone_number,
+        "status": status_value,
+        "provider": result.get("provider"),
+        "sid": result.get("sid"),
+        "detail": result.get("detail"),
+    }
+
+
+@router.put("/business")
+async def update_business_profile(
+    req: UpdateBusinessRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update primary business profile details in PostgreSQL.
+    """
+    business = current_user.businesses[0] if current_user.businesses else None
+    if not business:
+        business = Business(
+            name=req.name or "My Business",
+            category=req.category or "Restaurant",
+            user_id=current_user.id,
+        )
+        db.add(business)
+
+    if req.name is not None:
+        business.name = req.name.strip()
+    if req.category is not None:
+        business.category = req.category.strip()
+
+    await db.commit()
+    await db.refresh(business)
+
+    return {
+        "id": business.id,
+        "name": business.name,
+        "category": business.category,
+        "message": "Business profile updated successfully.",
+    }

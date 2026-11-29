@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://tickreply.com/sitemap.xml
