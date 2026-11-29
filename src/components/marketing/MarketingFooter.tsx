@@ -24,21 +24,19 @@ export default function MarketingFooter() {
           <ul className="space-y-2 text-foreground/70">
             <li><Link to="/about">About</Link></li>
             <li><Link to="/contact">Contact</Link></li>
-            <li><Link to="/admin/login">Admin</Link></li>
           </ul>
         </div>
         <div>
           <div className="eyebrow mb-3">Legal</div>
           <ul className="space-y-2 text-foreground/70">
-            <li>Privacy</li>
-            <li>Terms</li>
-            <li>Security</li>
+            <li><Link to="/privacy-policy">Privacy Policy</Link></li>
+            <li><Link to="/terms">Terms of Service</Link></li>
           </ul>
         </div>
       </div>
       <div className="border-t border-border/60">
-        <div className="container py-6 text-xs text-muted-foreground flex justify-between">
-          <span>© 2026 TickReply AI</span>
+        <div className="container py-6 text-xs text-muted-foreground flex flex-col sm:flex-row justify-between gap-2">
+          <span>[OPERATOR — legal name and registered address to be inserted before launch] · <a href="mailto:vintagecottage919@gmail.com" className="hover:text-foreground">vintagecottage919@gmail.com</a></span>
           <span className="italic font-serif">Reply, refined.</span>
         </div>
       </div>

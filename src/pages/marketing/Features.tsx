@@ -1,8 +1,10 @@
-import { Bot, MessageSquare, Star, Languages, Bell, Layers, FileText, ShieldCheck, BarChart3, CreditCard, Tag, Building2, Wand2, MapPin, Settings2 } from "lucide-react";
+import { Bot, MessageSquare, Bell, Layers, FileText, ShieldCheck, BarChart3, CreditCard, Tag, Building2, Wand2, MapPin, Settings2, Languages, Star } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 
 const features = [
-  { i: ShieldCheck, t: "Google Business OAuth", d: "Secure, password-less integration with Google." },
-  { i: Star, t: "Read & post Google reviews", d: "Two-way sync — reviews in, replies out." },
+  { i: ShieldCheck, t: "Google Business OAuth", d: "Secure, password-less integration with Google — planned; available after Google API approval.", planned: true },
+  { i: Star, t: "Read & post Google reviews", d: "Two-way sync — reviews in, replies out — planned; available after Google API approval.", planned: true },
   { i: Bot, t: "Gemini AI replies", d: "Context-aware drafts trained on your brand voice." },
   { i: MessageSquare, t: "WhatsApp approvals", d: "YES · EDIT · SKIP from your phone." },
   { i: Bell, t: "Negative review alerts", d: "Urgent push the moment a 1-2 star lands." },
@@ -33,6 +35,11 @@ export default function Features() {
             <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">{f.d}</p>
           </div>
         ))}
+      </div>
+      <div className="mt-16 text-center">
+        <Link to="/contact" className="inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground px-7 py-3.5 font-medium hover:opacity-90 transition">
+          Contact us <ArrowRight className="size-4" />
+        </Link>
       </div>
     </section>
   );
