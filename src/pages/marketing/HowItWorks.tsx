@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 const steps = [
   { t: "Connect Google Business Profile", d: "Link via secure OAuth — planned; available after Google API approval." },
@@ -11,6 +12,8 @@ const steps = [
 ];
 
 export default function HowItWorks() {
+  usePageMeta("How it works | TickReply", "A linear, calm flow designed for busy users — no developer required.");
+
   return (
     <section className="container py-24">
       <div className="text-center max-w-2xl mx-auto mb-16">

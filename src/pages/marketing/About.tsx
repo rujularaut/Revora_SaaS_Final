@@ -1,7 +1,13 @@
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 export default function About() {
+  usePageMeta(
+    "About | TickReply",
+    "TickReply helps small businesses protect their online reputation with thoughtful, brand-aligned responses approved in a tap on WhatsApp.",
+  );
+
   return (
     <section className="container py-24 max-w-3xl">
       <span className="eyebrow">Our mission</span>

@@ -1,6 +1,7 @@
 import { Bot, MessageSquare, Bell, Layers, FileText, ShieldCheck, BarChart3, CreditCard, Tag, Building2, Wand2, MapPin, Settings2, Languages, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 const features = [
   { i: ShieldCheck, t: "Google Business OAuth", d: "Secure, password-less integration with Google — planned; available after Google API approval.", planned: true },
@@ -21,6 +22,11 @@ const features = [
 ];
 
 export default function Features() {
+  usePageMeta(
+    "Features | TickReply",
+    "Explore Gemini AI replies, WhatsApp approvals, multi-location support, response templates, and analytics.",
+  );
+
   return (
     <section className="container py-24">
       <div className="text-center max-w-2xl mx-auto mb-16">

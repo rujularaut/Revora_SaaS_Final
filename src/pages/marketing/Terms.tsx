@@ -1,4 +1,8 @@
+import usePageMeta from "@/hooks/usePageMeta";
+
 export default function Terms() {
+  usePageMeta("Terms of Use | TickReply", "These terms cover informational use of the TickReply website.");
+
   return (
     <section className="container py-24 max-w-3xl">
       <span className="eyebrow">Legal</span>
@@ -56,23 +60,7 @@ export default function Terms() {
         </section>
 
         <section>
-          <h2 className="text-lg font-semibold text-foreground">6. Third-party links</h2>
-          <p>
-            This website may contain links to third-party websites for your convenience. We are not responsible for
-            the content, accuracy, or privacy practices of those websites.
-          </p>
-        </section>
-
-        <section>
-          <h2 className="text-lg font-semibold text-foreground">7. Governing law</h2>
-          <p>
-            These terms are governed by the laws of India. Any disputes shall be subject to the exclusive jurisdiction
-            of the courts of India.
-          </p>
-        </section>
-
-        <section>
-          <h2 className="text-lg font-semibold text-foreground">8. Changes</h2>
+          <h2 className="text-lg font-semibold text-foreground">6. Changes</h2>
           <p>
             We may update these terms at any time. The effective date at the top of this page will reflect the most
             recent update. Continued use of this website after any update constitutes your acceptance of the revised terms.
@@ -80,7 +68,7 @@ export default function Terms() {
         </section>
 
         <section>
-          <h2 className="text-lg font-semibold text-foreground">9. Contact</h2>
+          <h2 className="text-lg font-semibold text-foreground">7. Contact</h2>
           <p>
             For any questions about these terms:{" "}
             <a href="mailto:admin@tickreply.com" className="text-primary hover:underline">admin@tickreply.com</a>

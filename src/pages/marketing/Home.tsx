@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { ArrowRight, Sparkles, MessageSquare, ShieldCheck, Star } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 const steps = [
   { n: "01", t: "Connect", d: "Link your Google Business Profile via secure OAuth — planned; available after Google API approval." },
@@ -11,6 +12,11 @@ const steps = [
 ];
 
 export default function Home() {
+  usePageMeta(
+    "Home | TickReply",
+    "TickReply helps restaurants, salons, clinics, gyms, and local businesses generate smart review replies, get WhatsApp approval, and post responses automatically.",
+  );
+
   return (
     <>
       {/* Hero */}

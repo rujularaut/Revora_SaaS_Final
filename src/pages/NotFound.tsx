@@ -1,8 +1,11 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { ArrowLeft } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 const NotFound = () => {
+  usePageMeta("Page not found | TickReply", "Oops! Page not found.", true);
+
   const location = useLocation();
   const navigate = useNavigate();
 

@@ -36,7 +36,7 @@ export default function MarketingFooter() {
       </div>
       <div className="border-t border-border/60">
         <div className="container py-6 text-xs text-muted-foreground flex flex-col sm:flex-row justify-between gap-2">
-          <span>[OPERATOR — legal name and registered address to be inserted before launch] · <a href="mailto:vintagecottage919@gmail.com" className="hover:text-foreground">vintagecottage919@gmail.com</a></span>
+          <span>TickReply · <a href="mailto:admin@tickreply.com" className="hover:text-foreground">admin@tickreply.com</a></span>
           <span className="italic font-serif">Reply, refined.</span>
         </div>
       </div>

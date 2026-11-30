@@ -1,4 +1,5 @@
 import { UtensilsCrossed, Scissors, Stethoscope, Dumbbell, GraduationCap, Hotel, Store, Briefcase } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 const segments = [
   { i: UtensilsCrossed, t: "Restaurants", d: "Food quality, wait times, ambience — handled with grace." },
@@ -12,6 +13,11 @@ const segments = [
 ];
 
 export default function WhoItsFor() {
+  usePageMeta(
+    "Who it's for | TickReply",
+    "TickReply is built for restaurants, salons, clinics, gyms, coaching classes, hotels, local stores, and service businesses.",
+  );
+
   return (
     <section className="container py-24">
       <div className="text-center max-w-2xl mx-auto mb-16">

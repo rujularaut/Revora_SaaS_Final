@@ -1,6 +1,12 @@
 import { Mail } from "lucide-react";
+import usePageMeta from "@/hooks/usePageMeta";
 
 export default function Contact() {
+  usePageMeta(
+    "Contact | TickReply",
+    "Send us an email with questions or to learn more, and we'll reply within a few hours.",
+  );
+
   return (
     <section className="container py-24 max-w-2xl mx-auto">
       <span className="eyebrow">Talk to us</span>
@@ -16,10 +22,10 @@ export default function Contact() {
           <div>
             <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Email</div>
             <a
-              href="mailto:vintagecottage919@gmail.com"
+              href="mailto:admin@tickreply.com"
               className="font-medium text-foreground hover:text-primary transition-colors"
             >
-              vintagecottage919@gmail.com
+              admin@tickreply.com
             </a>
           </div>
         </div>
