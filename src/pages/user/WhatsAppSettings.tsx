@@ -3,11 +3,17 @@ import { PageHeader } from "@/components/dashboard/StatCard";
 import { MessageCircle, Send, Loader2, ShieldCheck, FileText } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
 import { toast } from "sonner";
 
 export default function WhatsAppSettings() {
   const { user } = useAuth();
-  const [phone, setPhone] = useState(user?.phone || "+91 98765 43210");
+  const [phone, setPhone] = useState(user?.phone || "");
+  const [savedPhone, setSavedPhone] = useState<string | null>(null);
+  // Valid for one specific number only.
+  const [verifiedPhone, setVerifiedPhone] = useState({ phone: "", token: "" });
+  const isNewNumber = phone.trim() !== "" && !isSamePhone(phone, user?.phone) && !isSamePhone(phone, savedPhone);
+  const isVerified = verifiedPhone.token !== "" && isSamePhone(verifiedPhone.phone, phone);
   const [frequency, setFrequency] = useState("Instant");
   const [channel, setChannel] = useState("WhatsApp");
   const [alertTemplate, setAlertTemplate] = useState(
@@ -23,7 +29,10 @@ export default function WhatsAppSettings() {
         setLoading(true);
         const data = await apiClient<any>("/settings/whatsapp");
         if (data) {
-          if (data.phone_number) setPhone(data.phone_number);
+          if (data.phone_number) {
+            setPhone(data.phone_number);
+            setSavedPhone(data.phone_number);
+          }
           if (data.frequency) setFrequency(data.frequency);
           // SMS is no longer offered in this tab; ignore any previously saved
           // value so the channel control never renders with nothing selected.
@@ -44,6 +53,10 @@ export default function WhatsAppSettings() {
       toast.error("Please enter a valid phone number.");
       return;
     }
+    if (isNewNumber && !isVerified) {
+      toast.error("Please verify the new phone number first.");
+      return;
+    }
 
     setSaving(true);
     try {
@@ -51,11 +64,13 @@ export default function WhatsAppSettings() {
         method: "PUT",
         data: {
           phone_number: phone,
+          phone_verification_token: isNewNumber ? verifiedPhone.token : null,
           channel,
           frequency,
           alert_template: alertTemplate,
         },
       });
+      setSavedPhone(phone);
       toast.success("WhatsApp alert preferences & custom template saved!");
     } catch (err: any) {
       toast.error(err.message || "Failed to save WhatsApp settings");
@@ -84,7 +99,9 @@ export default function WhatsAppSettings() {
             .replace("{ai_reply}", "Thank you so much for your kind words, Eleanor!"),
         },
       });
-      toast.success(res.message || `Test alert sent to ${phone}!`);
+      // `success` means accepted by Twilio; anything else was not sent at all.
+      if (res.success) toast.info(res.message);
+      else toast.error(res.message);
     } catch (err: any) {
       toast.error(err.message || "Failed to dispatch test message");
     } finally {
@@ -115,6 +132,13 @@ export default function WhatsAppSettings() {
             <p className="text-[11px] text-muted-foreground mt-1">
               Include country dial code (e.g. +91 for India, +1 for US/Canada).
             </p>
+            {!loading && isNewNumber && !isVerified && (
+              <PhoneVerification
+                key={phone}
+                phone={phone}
+                onVerified={(token) => setVerifiedPhone({ phone, token })}
+              />
+            )}
           </div>
 
           <div>
@@ -178,7 +202,7 @@ export default function WhatsAppSettings() {
             <button
               type="button"
               onClick={handleSendTest}
-              disabled={sendingTest || loading}
+              disabled={sendingTest || loading || isNewNumber}
               className="rounded-full border border-border px-5 py-2.5 text-xs font-medium inline-flex items-center gap-2 hover:bg-muted transition"
             >
               {sendingTest ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <Send className="size-3.5" />}
@@ -220,21 +244,21 @@ export default function WhatsAppSettings() {
               <div className="flex items-center gap-1.5 pt-1 text-center font-bold text-[11px]">
                 <button
                   type="button"
-                  onClick={() => toast.success("Simulated WhatsApp Reply 'YES': Review published to Google!")}
+                  onClick={() => toast.info("Preview only: YES approves the suggested reply.")}
                   className="flex-1 py-1.5 bg-emerald-600 text-white rounded-xl shadow-xs hover:bg-emerald-700 transition"
                 >
                   YES
                 </button>
                 <button
                   type="button"
-                  onClick={() => toast.info("Simulated WhatsApp Reply 'EDIT': Opening draft in dashboard.")}
+                  onClick={() => toast.info("Preview only: EDIT lets you write your own reply.")}
                   className="flex-1 py-1.5 bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl"
                 >
                   EDIT
                 </button>
                 <button
                   type="button"
-                  onClick={() => toast.info("Simulated WhatsApp Reply 'SKIP': Review skipped.")}
+                  onClick={() => toast.info("Preview only: SKIP leaves the review unanswered.")}
                   className="flex-1 py-1.5 bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-xl"
                 >
                   SKIP
@@ -245,7 +269,7 @@ export default function WhatsAppSettings() {
 
           <div className="text-[11px] text-muted-foreground mt-4 flex items-center gap-1.5">
             <ShieldCheck className="size-3.5 text-emerald-500 shrink-0" />
-            <span>Replying with "YES" via WhatsApp automatically approves and posts the AI response.</span>
+            <span>Replying with "YES" approves the suggested reply. Posting to Google is not available yet.</span>
           </div>
         </div>
       </div>

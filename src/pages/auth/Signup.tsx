@@ -18,9 +18,13 @@ export default function Signup() {
   // OTP State
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState("");
-  const [isVerified, setIsVerified] = useState(false);
+  // Proof from the server that this phone was verified; signup is refused without it.
+  const [verificationToken, setVerificationToken] = useState("");
+  const isVerified = verificationToken !== "";
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
+  // TEMPORARY, development server only; the backend decides whether it is allowed.
+  const [skipOtp, setSkipOtp] = useState(false);
 
   const [form, setForm] = useState({
     fullName: "",
@@ -76,7 +80,7 @@ export default function Signup() {
     const selectedCountryName = e.target.value;
     const countryConfig = getCountryByName(selectedCountryName);
     
-    setIsVerified(false);
+    setVerificationToken("");
     setOtpSent(false);
 
     setForm((prev) => {
@@ -94,7 +98,7 @@ export default function Signup() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     if (e.target.name === "phone") {
-      setIsVerified(false);
+      setVerificationToken("");
     }
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
@@ -106,21 +110,12 @@ export default function Signup() {
     }
     setSendingOtp(true);
     try {
-      const res = await apiClient<any>("/auth/send-otp", {
+      const res = await apiClient<{ message: string }>("/auth/send-otp", {
         method: "POST",
         data: { phone: form.phone.trim() },
       });
       setOtpSent(true);
-      if (res.provider === "twilio_error_fallback") {
-        toast.warning(res.detail || "Twilio session expired. Use OTP code below.", { duration: 8000 });
-      } else if (res.provider === "simulator_fallback") {
-        toast.warning("Twilio credentials missing. Using testing mode.", { duration: 6000 });
-      } else {
-        toast.success(res.message || `OTP dispatched to ${form.phone} via Twilio WhatsApp!`);
-      }
-      if (res.otp_demo) {
-        toast.info(`🔐 Verification OTP Code: ${res.otp_demo}`, { duration: 15000 });
-      }
+      toast.info(res.message);
     } catch (err: any) {
       toast.error(err.message || "Failed to send OTP. Please check your phone number.");
     } finally {
@@ -135,11 +130,11 @@ export default function Signup() {
     }
     setVerifyingOtp(true);
     try {
-      await apiClient("/auth/verify-otp", {
+      const res = await apiClient<{ phone_verification_token: string }>("/auth/verify-otp", {
         method: "POST",
         data: { phone: form.phone.trim(), otp: otpCode.trim() },
       });
-      setIsVerified(true);
+      setVerificationToken(res.phone_verification_token);
       toast.success("Phone number verified successfully! ✓");
     } catch (err: any) {
       toast.error(err.message || "Invalid OTP code. Please check and try again.");
@@ -157,7 +152,7 @@ export default function Signup() {
       return;
     }
 
-    if (!isVerified) {
+    if (!isVerified && !skipOtp) {
       toast.error("Please verify your phone number via OTP before completing signup.");
       return;
     }
@@ -190,16 +185,32 @@ export default function Signup() {
         fullName: form.fullName.trim(),
         email: form.email.trim(),
         password: form.password,
-        phone: form.phone.trim() || undefined,
+        phone: form.phone.trim(),
+        phoneVerificationToken: verificationToken,
+        skipPhoneVerification: skipOtp && !isVerified,
         country: form.country,
         businessName: form.businessName.trim(),
         businessCategory: form.businessCategory,
       });
 
-      toast.success("Account created & phone verified! Welcome to TickReply.");
+      toast.success(
+        isVerified
+          ? "Account created & phone verified! Welcome to TickReply."
+          : "Account created without phone verification (development)."
+      );
       navigate("/app");
     } catch (err: any) {
-      toast.error(err.message || "Failed to create account. Please try again.");
+      if (err.code === "PHONE_NOT_VERIFIED") {
+        // The proof expires after 30 minutes: let the user request a new code.
+        setVerificationToken("");
+        setOtpSent(false);
+        setOtpCode("");
+      }
+      toast.error(
+        skipOtp && !isVerified && err.status === 404
+          ? "The backend does not allow skipping verification. Set DEV_OTP_BYPASS=true and restart it."
+          : err.message || "Failed to create account. Please try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -284,7 +295,7 @@ export default function Signup() {
           <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                <PhoneCall className="size-3.5" /> Enter 6-Digit OTP sent via WhatsApp/SMS
+                <PhoneCall className="size-3.5" /> Enter the 6-digit code from WhatsApp
               </label>
             </div>
             <div className="flex gap-2">
@@ -307,6 +318,13 @@ export default function Signup() {
               </button>
             </div>
           </div>
+        )}
+
+        {import.meta.env.DEV && !isVerified && (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={skipOtp} onChange={(e) => setSkipOtp(e.target.checked)} />
+            Development only: skip WhatsApp verification
+          </label>
         )}
 
         <Field

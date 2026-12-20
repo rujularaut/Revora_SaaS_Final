@@ -56,7 +56,6 @@ async def create_location(
         total_reviews=0,
         pending_replies=0,
         negative_reviews=0,
-        status="Connected",
         business_id=business.id,
     )
     db.add(location)
@@ -98,8 +97,6 @@ async def update_location(
         location.auto_reply_mode = req.auto_reply_mode
     if req.whatsapp is not None:
         location.whatsapp = req.whatsapp
-    if req.status is not None:
-        location.status = req.status
 
     await db.commit()
     await db.refresh(location)

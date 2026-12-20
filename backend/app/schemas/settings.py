@@ -23,6 +23,8 @@ class AISettingsResponse(BaseModel):
 
 class WhatsAppSettingsUpdate(BaseModel):
     phone_number: Optional[str] = None
+    # Required when `phone_number` is neither the account's nor the saved alert number.
+    phone_verification_token: Optional[str] = None
     channel: Optional[str] = None
     frequency: Optional[str] = None
     alert_template: Optional[str] = None

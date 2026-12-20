@@ -27,6 +27,9 @@ dist-ssr
 *.env
 backend/.env
 
+# Database backups contain personal data and encrypted tokens
+*.dump
+
 # Python
 __pycache__/
 *.py[cod]

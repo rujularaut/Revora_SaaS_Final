@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
 import { toast } from "sonner";
-import { Plus, RefreshCw, MapPin, MessageCircle, Settings2, BarChart3, Trash2, Loader2, ArrowRight } from "lucide-react";
+import { Plus, Link2, MapPin, MessageCircle, Settings2, BarChart3, Trash2, Loader2, ArrowRight } from "lucide-react";
 
 interface LocationItem {
   id: number;
@@ -144,13 +144,6 @@ export default function Locations() {
     }
   };
 
-  const handleSyncAll = () => {
-    toast.success("Syncing Google Business Profile reviews for all locations...");
-    setTimeout(() => {
-      toast.success("All locations are up to date!");
-    }, 1200);
-  };
-
   return (
     <>
       <PageHeader
@@ -159,10 +152,10 @@ export default function Locations() {
         actions={
           <>
             <button
-              onClick={handleSyncAll}
+              onClick={() => navigate("/app/google")}
               className="rounded-full border border-border px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-muted transition"
             >
-              <RefreshCw className="size-3.5" /> Sync all
+              <Link2 className="size-3.5" /> Google connection
             </button>
             <button
               onClick={() => setOpenAdd(true)}

@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +24,9 @@ async def health_check(db: AsyncSession = Depends(get_db)):
             db_status = "connected"
     except Exception as exc:
         db_status = "disconnected"
-        detail = str(exc)
+        # Public endpoint: driver errors can name hosts and users, so only log the type.
+        logging.getLogger(__name__).error("Database health check failed: %s", type(exc).__name__)
+        detail = "The database is not reachable."
 
     return HealthCheckResponse(
         status="ok" if db_status == "connected" else "degraded",

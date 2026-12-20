@@ -41,6 +41,36 @@ export interface TokenResponse {
   user: UserProfileResponse;
 }
 
+export interface GoogleStatus {
+  configured: boolean;
+  status: "not_connected" | "connected" | "needs_reconnect";
+  /** False when the status could not be confirmed with Google just now. */
+  verified: boolean;
+  testing_mode: boolean;
+  google_email?: string | null;
+  connected_at?: string | null;
+  last_verified_at?: string | null;
+  refresh_token_expires_at?: string | null;
+  links: { location_id: number; location_name: string; google_location: string; google_title: string }[];
+}
+
+export interface GoogleAccount {
+  name: string;
+  display_name: string;
+}
+
+export interface GoogleLocation {
+  name: string;
+  title: string;
+  address: string;
+  city: string;
+}
+
+export interface LocationSummary {
+  id: number;
+  name: string;
+}
+
 export interface ReviewResponse {
   id: number;
   reviewer_name: string;

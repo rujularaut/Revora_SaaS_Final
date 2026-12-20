@@ -7,6 +7,7 @@ from sqlalchemy import select, func, desc, delete
 
 from app.core.database import get_db
 from app.routers.auth import get_current_user
+from app.models.google import GoogleConnection, GoogleLocationLink
 from app.models.user import User, UserRole
 from app.models.business import Business
 from app.models.location import Location
@@ -250,6 +251,33 @@ async def get_admin_businesses(
             "negative_reviews": b_neg,
         })
     return result
+
+
+@router.get("/google-health")
+async def get_google_health(db: AsyncSession = Depends(get_db)):
+    """Stored state of every Google connection. Never includes tokens."""
+    rows = await db.execute(
+        select(GoogleConnection, Business.name)
+        .join(Business, Business.id == GoogleConnection.business_id)
+        .order_by(GoogleConnection.status.desc(), Business.name)
+    )
+    linked = dict(
+        (await db.execute(
+            select(GoogleLocationLink.business_id, func.count()).group_by(GoogleLocationLink.business_id)
+        )).tuples().all()
+    )
+    return [
+        {
+            "business_id": connection.business_id,
+            "business_name": name,
+            "google_email": connection.google_email,
+            "status": connection.status,
+            "linked_locations": linked.get(connection.business_id, 0),
+            "last_verified_at": connection.last_verified_at,
+            "refresh_token_expires_at": connection.refresh_token_expires_at,
+        }
+        for connection, name in rows
+    ]
 
 
 @router.get("/locations")

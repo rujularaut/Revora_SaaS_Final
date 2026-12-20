@@ -1,5 +1,8 @@
 import type { ApiError } from "@/lib/contracts";
 
+/** Fired when the server no longer accepts the stored session. */
+export const SESSION_EXPIRED_EVENT = "tickreply:session-expired";
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
 
 interface RequestOptions extends RequestInit {
@@ -59,11 +62,10 @@ export async function apiClientRaw(endpoint: string, options: RequestOptions = {
     );
   }
 
-  if (response.status === 401 && !endpoint.includes("/auth/login")) {
-    localStorage.removeItem("revora_token");
-    localStorage.removeItem("revora_user");
-    sessionStorage.removeItem("revora_token");
-    sessionStorage.removeItem("revora_user");
+  // Only if this very token is still in use: a late answer must not end a newer session.
+  const currentToken = localStorage.getItem("revora_token") || sessionStorage.getItem("revora_token");
+  if (response.status === 401 && token && token === currentToken) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
 
   if (!response.ok) {

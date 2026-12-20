@@ -6,7 +6,9 @@ from sqlalchemy import select
 
 from app.core.database import get_db
 from app.core.ai import generate_ai_reply
-from app.core.whatsapp import send_whatsapp_alert
+from app.core import phone_verification
+from app.core.rate_limit import enforce
+from app.core.whatsapp import normalize_phone_number, send_whatsapp_alert
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
@@ -189,7 +191,15 @@ async def update_whatsapp_settings(
         db.add(settings)
 
     if req.phone_number is not None:
-        settings.phone_number = req.phone_number
+        # Whoever holds this phone can approve replies, and alerts of two businesses on one
+        # phone get mixed up, so the number must have been proven with a code.
+        settings.phone_number = (
+            await phone_verification.require_verified(
+                db, req.phone_number, req.phone_verification_token, current_user.phone, settings.phone_number
+            )
+            if req.phone_number.strip()
+            else None
+        )
     if req.channel is not None:
         settings.channel = req.channel
     if req.frequency is not None:
@@ -206,6 +216,7 @@ async def update_whatsapp_settings(
 async def send_test_whatsapp(
     req: WhatsAppTestRequest,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Dispatch a real test WhatsApp alert through the configured Twilio sender.
@@ -214,10 +225,26 @@ async def send_test_whatsapp(
     existing frontend. `success` is true only when the sender reports a real send;
     simulator, validation and provider errors always report `success: false`.
     """
+    # Only to the user's own numbers; otherwise this would message anyone on our account.
+    saved = await db.execute(
+        select(WhatsAppSettings.phone_number).where(
+            WhatsAppSettings.business_id.in_([b.id for b in current_user.businesses])
+        )
+    )
+    own = {normalize_phone_number(n) for n in (current_user.phone, *saved.scalars())} - {None}
+    if normalize_phone_number(req.phone_number) not in own:
+        raise HTTPException(status_code=400, detail="Verify and save this phone number before testing it.")
+    await enforce(("whatsapp-test", str(current_user.id), 5, 3600))
+
     sample_text = req.sample_text or (
         "Hello! This is a test alert from TickReply for your Google Reviews."
     )
-    result = await send_whatsapp_alert(recipient_phone=req.phone_number, message_body=sample_text)
+    result = await send_whatsapp_alert(
+        recipient_phone=req.phone_number,
+        message_body=sample_text,
+        # Used when the alert template is configured, which is then what gets tested.
+        content_variables={"1": "Test location", "2": "Test customer", "3": "1", "4": "Test review", "5": "Test reply"},
+    )
 
     status_value = result.get("status")
     delivered = status_value == "sent"

@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.business import Business
-from app.models.location import Location
+from app.models.location import Location, LocationStatus
 from app.models.review import Review
 from app.models.settings import AISettings, WhatsAppSettings
 
@@ -77,13 +77,11 @@ async def get_analytics_overview(
     wa_res = await db.execute(wa_stmt)
     wa_settings = wa_res.scalar_one_or_none()
 
-    connected_locations = [l for l in locations if l.status == "Connected"]
+    connected_locations = [l for l in locations if l.status == LocationStatus.CONNECTED]
 
     # --- Onboarding flags: derived from persisted state only --------------------
-    # A Location row is auto-created at signup and `status` defaults to "Connected",
-    # so "a location exists" is not proof of a Google connection. `status` is the
-    # persisted connection flag (writable via PUT /locations/{id}), so require a
-    # location that is actually Connected.
+    # A Location row is auto-created at signup, so "a location exists" is not proof of a
+    # Google connection. `status` is only set to Connected by linking a Google profile.
     has_google_connection = len(connected_locations) > 0
 
     has_ai_customized = _is_ai_customized(ai_settings)

@@ -95,6 +95,8 @@ async def twilio_whatsapp_inbound(request: Request):
         await send_whatsapp_alert(
             recipient_phone=incoming.get("from") or "",
             message_body=outcome.reply_text,
+            # Plain text: the user just wrote, and the alert template cannot carry this.
+            content_sid="",
         )
 
     return _empty_twiml()

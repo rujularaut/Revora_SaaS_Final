@@ -90,7 +90,7 @@ export default function Overview() {
   // phone number) and could contradict what is actually stored in the database.
   const onboardingSteps = [
     { label: "Create Account & Business", done: true, link: "/app/settings" },
-    { label: "Connect Business Location", done: !!data?.onboarding?.connect_google, link: "/app/locations" },
+    { label: "Connect Business Location", done: !!data?.onboarding?.connect_google, link: "/app/google" },
     { label: "Tune AI Reply Voice & Tone", done: !!data?.onboarding?.customize_ai, link: "/app/ai-replies" },
     { label: "Setup WhatsApp Notification Phone", done: !!data?.onboarding?.setup_whatsapp, link: "/app/whatsapp" },
     { label: "Approve or Post First Review Reply", done: !!data?.onboarding?.first_reply, link: "/app/reviews" },

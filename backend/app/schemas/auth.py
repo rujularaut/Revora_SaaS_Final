@@ -1,13 +1,26 @@
 from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from typing import Optional
+from typing import Annotated, Optional
+
+from pydantic import AfterValidator
+
+from app.core.security import MAX_PASSWORD_BYTES
 
 
-class UserSignupRequest(BaseModel):
+def _fits_bcrypt(value: str) -> str:
+    if len(value.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes long")
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=8, max_length=128), AfterValidator(_fits_bcrypt)]
+
+
+class UserSignupBase(BaseModel):
     full_name: str = Field(min_length=2, max_length=255)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
-    phone: Optional[str] = Field(default=None, max_length=50)
+    password: NewPassword
+    phone: str = Field(min_length=5, max_length=50)
     country: Optional[str] = Field(default="India", max_length=100)
     business_name: str = Field(min_length=2, max_length=255)
     business_category: Optional[str] = Field(default="Restaurant", max_length=100)
@@ -19,10 +32,10 @@ class UserSignupRequest(BaseModel):
             raise ValueError("This field cannot be blank")
         return value.strip() if value is not None else value
 
-    @field_validator("phone")
-    @classmethod
-    def normalize_phone(cls, value: Optional[str]) -> Optional[str]:
-        return value.strip() if value and value.strip() else None
+
+class UserSignupRequest(UserSignupBase):
+    # Returned by /auth/verify-otp; proves this phone number was verified.
+    phone_verification_token: str = Field(min_length=20, max_length=100)
 
 
 class UserLoginRequest(BaseModel):
@@ -36,17 +49,19 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=10)
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword
 
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1)
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword
 
 
 class UpdateProfileRequest(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
+    # Required when `phone` differs from the current number.
+    phone_verification_token: Optional[str] = Field(default=None, max_length=100)
     country: Optional[str] = Field(default=None, max_length=100)
 
 

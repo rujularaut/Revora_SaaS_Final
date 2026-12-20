@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { apiClient } from "@/lib/api";
+import { apiClient, SESSION_EXPIRED_EVENT } from "@/lib/api";
+import { toast } from "sonner";
 import type { TokenResponse, UserProfileResponse, UserRole } from "@/lib/contracts";
 
 export type Role = UserRole | null;
@@ -29,7 +30,10 @@ interface AuthCtx {
     fullName: string;
     email: string;
     password: string;
-    phone?: string;
+    phone: string;
+    phoneVerificationToken: string;
+    /** Development only, and only works if the backend allows it (DEV_OTP_BYPASS). */
+    skipPhoneVerification?: boolean;
     country?: string;
     businessName: string;
     businessCategory?: string;
@@ -37,6 +41,8 @@ interface AuthCtx {
   logout: () => void;
   refreshUser: () => Promise<void>;
   updateUserLocal: (updated: Partial<UserProfile>) => void;
+  /** Continue the current session with a new token, e.g. after a password change. */
+  replaceToken: (token: string) => void;
 }
 
 const Ctx = createContext<AuthCtx>({
@@ -49,6 +55,7 @@ const Ctx = createContext<AuthCtx>({
   logout: () => {},
   refreshUser: async () => {},
   updateUserLocal: () => {},
+  replaceToken: () => {},
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -91,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionStorage.setItem("revora_user", JSON.stringify(profile));
       }
     } catch {
-      logout();
+      // An expired session is handled by the listener below. Being offline is no reason to sign out.
     }
   };
 
@@ -113,6 +120,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser();
     }
   }, [token]);
+
+  useEffect(() => {
+    const onExpired = () => {
+      logout();
+      toast.error("Your session has ended. Please sign in again.");
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
+
+  const replaceToken = (next: string) => {
+    (localStorage.getItem("revora_token") ? localStorage : sessionStorage).setItem("revora_token", next);
+    setToken(next);
+  };
 
   const login = async (credentials: { email: string; password: string; rememberMe?: boolean }) => {
     // Purge any stale tokens/users from both storages to prevent cross-account contamination
@@ -156,7 +177,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fullName: string;
     email: string;
     password: string;
-    phone?: string;
+    phone: string;
+    phoneVerificationToken: string;
+    skipPhoneVerification?: boolean;
     country?: string;
     businessName: string;
     businessCategory?: string;
@@ -167,13 +190,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionStorage.removeItem("revora_token");
     sessionStorage.removeItem("revora_user");
 
-    const res = await apiClient<TokenResponse>("/auth/signup", {
+    // `import.meta.env.DEV` is false in production builds, which removes the bypass from them.
+    const skip = import.meta.env.DEV && payload.skipPhoneVerification;
+    const res = await apiClient<TokenResponse>(skip ? "/auth/dev-signup" : "/auth/signup", {
       method: "POST",
       data: {
         full_name: payload.fullName.trim(),
         email: payload.email.trim().toLowerCase(),
         password: payload.password,
-        phone: payload.phone || null,
+        phone: payload.phone,
+        phone_verification_token: skip ? undefined : payload.phoneVerificationToken,
         country: payload.country || "India",
         business_name: payload.businessName.trim(),
         business_category: payload.businessCategory || "Restaurant",
@@ -222,6 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         refreshUser,
         updateUserLocal,
+        replaceToken,
       }}
     >
       {children}

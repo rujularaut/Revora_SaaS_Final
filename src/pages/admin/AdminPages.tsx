@@ -486,47 +486,85 @@ export function AdminWhatsAppLogs() {
   return (
     <>
       <PageHeader title="WhatsApp Logs" subtitle="Delivery and approval events." />
-      <div className="grid sm:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Sent" value="12,840" icon={MessageSquare} />
-        <StatCard label="Delivered" value="98.6%" />
-        <StatCard label="YES clicks" value="8,210" trend="+12%" />
-        <StatCard label="WA cost" value="₹6,420" />
-      </div>
-      <div className="card-soft overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="text-[11px] uppercase tracking-wider text-muted-foreground bg-secondary/40">
-            <tr>{["Customer", "Business", "Type", "Delivery", "User response", "Time"].map(h => <th key={h} className="text-left px-4 py-3 font-bold">{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {[
-              ["Aarav Mehta", "Glow Salon", "Approval", "Delivered", "YES", "2m ago"],
-              ["Sara Iyer", "Bloom Café", "Negative alert", "Delivered", "EDIT", "14m ago"],
-              ["Helen Park", "Park Hotels", "Approval", "Delivered", "Pending", "1h ago"],
-              ["Rahul Shah", "Forge Gym", "Approval", "Failed", "—", "3h ago"],
-            ].map((r, i) => (
-              <tr key={i} className="border-b border-border/50 last:border-0">
-                {r.map((c, j) => <td key={j} className="px-4 py-3">{c}</td>)}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <EmptyState icon={MessageSquare} title="Not available yet" message="TickReply does not receive delivery reports from Twilio yet, so there is nothing reliable to show." />
     </>
   );
 }
 
 // 9. AdminGoogleHealth
+interface GoogleHealthRow {
+  business_id: number;
+  business_name: string;
+  google_email: string | null;
+  status: "connected" | "needs_reconnect";
+  linked_locations: number;
+  last_verified_at: string | null;
+  refresh_token_expires_at: string | null;
+}
+
 export function AdminGoogleHealth() {
+  const [rows, setRows] = useState<GoogleHealthRow[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    apiClient<GoogleHealthRow[]>("/admin/google-health")
+      .then(setRows)
+      .catch((err: Error) => setError(err.message));
+  }, []);
+
+  const header = <PageHeader title="Google Connection Health" subtitle="Last known state of each business's Google connection." />;
+  if (!rows) {
+    return (
+      <>
+        {header}
+        {error ? (
+          <EmptyState icon={AlertTriangle} title="Could not load" message={error} />
+        ) : (
+          <div className="flex items-center justify-center p-12 text-muted-foreground">
+            <Loader2 className="size-6 animate-spin mr-2" /> Loading connections...
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const broken = rows.filter((r) => r.status !== "connected").length;
+  const date = (value: string | null) => (value ? new Date(value).toLocaleString() : "—");
   return (
     <>
-      <PageHeader title="Google Sync Health" subtitle="Token freshness and reply post success." />
-      <div className="grid sm:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Healthy" value="478" icon={ShieldCheck} />
-        <StatCard label="Expired tokens" value="14" hint="needs reconnect" />
-        <StatCard label="Failed syncs" value="6" icon={AlertTriangle} />
-        <StatCard label="Reply success" value="99.2%" trend="+0.3%" />
+      {header}
+      <div className="grid sm:grid-cols-3 gap-4 mb-6">
+        <StatCard label="Connected" value={rows.length - broken} icon={ShieldCheck} />
+        <StatCard label="Needs reconnect" value={broken} icon={AlertTriangle} />
+        <StatCard label="Linked locations" value={rows.reduce((sum, r) => sum + r.linked_locations, 0)} />
       </div>
-      <EmptyState icon={ShieldCheck} title="Connection log" message="Per-business Google integration health will appear here." />
+      {rows.length === 0 ? (
+        <EmptyState icon={ShieldCheck} title="No connections" message="No business has connected Google yet." />
+      ) : (
+        <div className="card-soft overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="text-[11px] uppercase tracking-wider text-muted-foreground bg-secondary/40">
+              <tr>{["Business", "Google account", "Status", "Locations", "Last confirmed", "Reconnect by"].map((h) => <th key={h} className="text-left px-4 py-3 font-bold">{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.business_id} className="border-b border-border/50 last:border-0">
+                  <td className="px-4 py-3">{r.business_name}</td>
+                  <td className="px-4 py-3">{r.google_email || "—"}</td>
+                  <td className="px-4 py-3">
+                    <StatusBadge tone={r.status === "connected" ? "connected" : "reconnect"}>
+                      {r.status === "connected" ? "Connected" : "Needs reconnect"}
+                    </StatusBadge>
+                  </td>
+                  <td className="px-4 py-3 tabular-nums">{r.linked_locations}</td>
+                  <td className="px-4 py-3">{date(r.last_verified_at)}</td>
+                  <td className="px-4 py-3">{date(r.refresh_token_expires_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

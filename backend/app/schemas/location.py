@@ -22,7 +22,6 @@ class LocationUpdate(BaseModel):
     country: Optional[str] = None
     auto_reply_mode: Optional[str] = None
     whatsapp: Optional[str] = None
-    status: Optional[str] = None
 
 
 class LocationResponse(BaseModel):

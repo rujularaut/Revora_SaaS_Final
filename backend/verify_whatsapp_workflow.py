@@ -167,7 +167,7 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
     whatsapp_core._build_client = mock_twilio_transport()
     webhooks_router.AsyncSessionLocal = sessionmaker
 
-    async def record_confirmation(recipient_phone: str, message_body: str, content_variables=None):
+    async def record_confirmation(recipient_phone: str, message_body: str, content_variables=None, content_sid=None):
         _confirmations.append({"recipient": recipient_phone, "body": message_body})
         return {
             "status": "sent",

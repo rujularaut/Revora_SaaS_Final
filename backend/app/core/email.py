@@ -1,7 +1,15 @@
+import html
+import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def is_email_configured() -> bool:
+    return bool((settings.SMTP_USER or "").strip() and (settings.SMTP_PASSWORD or "").strip())
 
 
 def send_password_reset_email(
@@ -14,8 +22,11 @@ def send_password_reset_email(
     Sends a real password reset email via Gmail SMTP (smtp.gmail.com).
     All credentials and settings are loaded strictly from environment variables via settings.
     """
-    display_name = full_name.strip() if full_name and full_name.strip() else "User"
-    subject = f"Password Reset Link for {display_name} — TickReply"
+    # The name is free text typed by whoever signed up with this address, who may not own
+    # it: one line, and escaped in HTML, so it cannot add content to our email.
+    display_name = " ".join((full_name or "").split())[:80] or "User"
+    subject = "Reset your TickReply password"
+    safe_name, safe_email = html.escape(display_name), html.escape(to_email)
 
     html_body = f"""
     <!DOCTYPE html>
@@ -40,9 +51,9 @@ def send_password_reset_email(
     <body>
       <div class="container">
         <div class="logo">TickReply<span>.ai</span></div>
-        <h1>Here is your password reset link, {display_name}</h1>
-        <p>Hello <span class="highlight">{display_name}</span>,</p>
-        <p>We received a request to reset your password for your TickReply account (<strong>{to_email}</strong>).</p>
+        <h1>Here is your password reset link</h1>
+        <p>Hello <span class="highlight">{safe_name}</span>,</p>
+        <p>We received a request to reset your password for your TickReply account (<strong>{safe_email}</strong>).</p>
         <p>Please click the button below to choose a new password. For your security, this reset link will expire in <strong>30 minutes</strong>:</p>
         <div class="btn-container">
           <a href="{reset_url}" class="btn" target="_blank">Reset My Password</a>
@@ -79,7 +90,7 @@ def send_password_reset_email(
     from_name = settings.EMAILS_FROM_NAME or "TickReply AI"
 
     if not smtp_user or not smtp_password:
-        print(f"[SMTP WARNING] SMTP_USER or SMTP_PASSWORD is not set in .env. Email to {to_email} skipped.")
+        logger.error("Password reset email not sent: SMTP_USER or SMTP_PASSWORD is not set.")
         return False
 
     try:
@@ -103,8 +114,8 @@ def send_password_reset_email(
                 server.login(smtp_user, smtp_password)
                 server.sendmail(from_email, [to_email], msg.as_string())
 
-        print(f"[GMAIL SMTP SUCCESS] Reset email successfully sent to {to_email} via {smtp_user}")
+        logger.info("Password reset email accepted by the SMTP server.")
         return True
     except Exception as e:
-        print(f"[GMAIL SMTP ERROR] Failed to send email to {to_email}: {type(e).__name__}: {e}")
+        logger.error("Password reset email failed: %s", type(e).__name__)
         return False

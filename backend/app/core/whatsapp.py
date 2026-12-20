@@ -148,6 +148,7 @@ def _build_payload(
     to_number: str,
     message_body: str,
     content_variables: Optional[Dict[str, str]] = None,
+    content_sid: Optional[str] = None,
 ) -> Dict[str, str]:
     """Build the Twilio Messages payload.
 
@@ -156,8 +157,13 @@ def _build_payload(
     we never invent variables for an unknown template. Without a configured
     template the plain free-form ``Body`` is used, which is what the Twilio
     sandbox expects for testing.
+
+    ``content_sid`` overrides the configured review-alert template; an empty string
+    means "no template", so the free-form body is sent.
     """
-    sender, service_sid, content_sid = _whatsapp_sender()
+    sender, service_sid, default_content_sid = _whatsapp_sender()
+    if content_sid is None:
+        content_sid = default_content_sid
 
     payload: Dict[str, str] = {"To": f"whatsapp:{to_number}"}
     if service_sid:
@@ -244,13 +250,15 @@ async def send_whatsapp_alert(
     recipient_phone: str,
     message_body: str,
     content_variables: Optional[Dict[str, str]] = None,
+    content_sid: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Dispatch a WhatsApp alert through Twilio.
 
     Returns ``{status, provider, detail, sid, recipient}``. Provider and transport
     problems are reported in the result instead of raising, so callers keep their
     own transaction semantics. A ``"warning"`` (simulator) result means nothing was
-    sent, and is never reported as a success.
+    sent, and is never reported as a success. ``content_sid`` is described in
+    ``_build_payload``.
     """
     to_number = normalize_phone_number(recipient_phone)
     if not to_number:
@@ -273,7 +281,7 @@ async def send_whatsapp_alert(
         logger.error("WhatsApp alert not sent: no Twilio WhatsApp sender is configured.")
         return _result("error", "twilio_live", detail=_NO_SENDER_DETAIL, recipient=to_number)
 
-    payload = _build_payload(to_number, message_body, content_variables)
+    payload = _build_payload(to_number, message_body, content_variables, content_sid)
     url = f"{TWILIO_API_BASE}/{account_sid}/Messages.json"
 
     try:

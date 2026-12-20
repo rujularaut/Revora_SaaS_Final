@@ -1,6 +1,9 @@
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING
-from sqlalchemy import String, Text, ForeignKey, Integer, Float, DateTime
+from sqlalchemy import (
+    CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import TimeStampedModel
 
@@ -12,6 +15,38 @@ if TYPE_CHECKING:
 
 class Review(TimeStampedModel):
     __tablename__ = "reviews"
+    __table_args__ = (
+        # Only a location of the same business.
+        ForeignKeyConstraint(
+            ["location_id", "business_id"], ["locations.id", "locations.business_id"],
+            name="fk_reviews_location_business", ondelete="CASCADE",
+        ),
+        # Without the Google account, which may change when a location is linked again.
+        UniqueConstraint("business_id", "google_location_name", "google_review_id", name="uq_reviews_google_review"),
+        Index("ix_reviews_business_google_created", "business_id", "google_created_at"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="ck_reviews_rating"),
+        CheckConstraint(
+            "(google_review_id IS NULL AND google_location_name IS NULL AND google_created_at IS NULL "
+            "AND google_updated_at IS NULL AND google_synced_at IS NULL AND google_removed_at IS NULL "
+            "AND google_reply_text IS NULL) OR "
+            "(google_review_id <> '' AND google_location_name ~ '^locations/[0-9]+$' "
+            "AND google_review_id IS NOT NULL AND google_location_name IS NOT NULL "
+            "AND google_created_at IS NOT NULL AND google_updated_at IS NOT NULL AND google_synced_at IS NOT NULL)",
+            name="ck_reviews_google_identity",
+        ).ddl_if(dialect="postgresql"),  # "~" is PostgreSQL syntax; verify_*.py build SQLite tables
+        CheckConstraint(
+            "(google_reply_text IS NOT NULL OR (google_reply_updated_at IS NULL AND google_reply_state IS NULL)) "
+            "AND (google_reply_state IS NULL OR google_reply_state IN ('PENDING', 'APPROVED', 'REJECTED')) "
+            "AND (google_reply_violation IS NULL OR google_reply_state IS NOT DISTINCT FROM 'REJECTED')",
+            name="ck_reviews_google_reply",
+        ),
+        CheckConstraint(
+            "google_posting_status IN ('NOT_CONNECTED', 'NOT_AVAILABLE') "
+            "OR (google_posting_status IN ('PENDING', 'POSTED', 'FAILED') "
+            "AND google_review_id IS NOT NULL AND google_posting_attempted_at IS NOT NULL)",
+            name="ck_reviews_google_posting",
+        ),
+    )
 
     reviewer_name: Mapped[str] = mapped_column(String(255), nullable=False)
     avatar_initials: Mapped[str] = mapped_column(String(10), default="EV", nullable=False)
@@ -40,15 +75,41 @@ class Review(TimeStampedModel):
     whatsapp_action: Mapped[Optional[str]] = mapped_column(String(20), default=None, nullable=True)
     # Canonical lifecycle: WAITING -> APPROVED | EDITING -> EDITED | SKIPPED.
     action_status: Mapped[str] = mapped_column(String(20), default="WAITING", nullable=False)
-    # Google Business Profile is NOT integrated yet. This field is deliberately never
-    # set to POSTED by any code path until that API exists.
-    google_posting_status: Mapped[str] = mapped_column(String(30), default="NOT_CONNECTED", nullable=False)
 
-    location_id: Mapped[int] = mapped_column(Integer, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False, index=True)
+    # --- Google: what Google says. Only synchronization writes these -------------
+    # All empty for a review that did not come from Google.
+    google_location_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # locations/123
+    google_review_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    google_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When Google last returned this review. Its policy allows storing content for 30 days.
+    google_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_removed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The reply on Google now, whoever wrote it. It is public once the state is APPROVED.
+    google_reply_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    google_reply_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_reply_state: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    google_reply_violation: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+    # --- Google: our own last attempt to publish a reply -------------------------
+    # PENDING: sent, outcome not known yet. POSTED: accepted by Google, which then
+    # moderates it (google_reply_state). Nothing publishes yet, so only NOT_CONNECTED occurs.
+    google_posting_status: Mapped[str] = mapped_column(String(30), default="NOT_CONNECTED", nullable=False)
+    google_posting_attempted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_posting_error: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # GoogleError.code
+    google_posting_user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_reviews_google_posting_user"), nullable=True
+    )
+
+    location_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     business_id: Mapped[int] = mapped_column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Relationships
-    location: Mapped["Location"] = relationship("Location", back_populates="reviews")
+    location: Mapped["Location"] = relationship(
+        "Location",
+        back_populates="reviews",
+        primaryjoin="foreign(Review.location_id) == Location.id",
+    )
     business: Mapped["Business"] = relationship("Business", back_populates="reviews")
     whatsapp_alerts: Mapped[list["WhatsAppReviewAlert"]] = relationship(
         "WhatsAppReviewAlert", back_populates="review", cascade="all, delete-orphan"

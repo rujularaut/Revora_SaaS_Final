@@ -10,6 +10,9 @@ and it asserts that no secret or full phone number is written to the logs.
 """
 
 import asyncio
+from types import SimpleNamespace
+
+from fastapi import HTTPException
 import logging
 
 import httpx
@@ -232,11 +235,24 @@ async def main():
         requests.clear()
         use_transport(ok)
 
+        # The endpoint only messages the caller's own numbers and is rate limited in the
+        # database; both are covered by tests/. Here: an owner of RECIPIENT, no limit.
+        async def no_limit(*_):
+            return None
+
+        class NoSavedNumbers:
+            async def execute(self, _):
+                return SimpleNamespace(scalars=lambda: [])
+
+        settings_router.enforce = no_limit
+        owner = SimpleNamespace(id=1, phone=RECIPIENT, businesses=[])
+        no_saved = NoSavedNumbers()
+
         test_request = settings_router.WhatsAppTestRequest(
             phone_number="+91 98765 43210",
             sample_text="endpoint body that must never be logged",
         )
-        api_ok = await settings_router.send_test_whatsapp(test_request, None)
+        api_ok = await settings_router.send_test_whatsapp(test_request, owner, no_saved)
         check(
             "test endpoint keeps the frontend response keys",
             {"success", "message", "phone", "status"} <= set(api_ok),
@@ -253,22 +269,25 @@ async def main():
 
         settings.TWILIO_ACCOUNT_SID = None
         settings.TWILIO_AUTH_TOKEN = None
-        api_simulated = await settings_router.send_test_whatsapp(test_request, None)
+        api_simulated = await settings_router.send_test_whatsapp(test_request, owner, no_saved)
         check("test endpoint fails on the simulator path", api_simulated["success"] is False)
         check("test endpoint reports the simulator status", api_simulated["status"] == "warning")
 
         settings.TWILIO_ACCOUNT_SID = FAKE_SID
         settings.TWILIO_AUTH_TOKEN = FAKE_TOKEN
         use_transport(err_21211)
-        api_invalid = await settings_router.send_test_whatsapp(test_request, None)
+        api_invalid = await settings_router.send_test_whatsapp(test_request, owner, no_saved)
         check("test endpoint fails on provider errors", api_invalid["success"] is False)
         check("test endpoint reports the provider error status", api_invalid["status"] == "error")
         check("test endpoint surfaces the provider detail", "21211" in (api_invalid["message"] or ""))
 
         rejected_request = settings_router.WhatsAppTestRequest(phone_number="+91 98xxx 12345")
-        api_rejected = await settings_router.send_test_whatsapp(rejected_request, None)
-        check("test endpoint fails for a placeholder number", api_rejected["success"] is False)
-        check("test endpoint reports the validation provider", api_rejected["provider"] == "validation")
+        try:
+            await settings_router.send_test_whatsapp(rejected_request, owner, no_saved)
+            rejected_status = None
+        except HTTPException as exc:
+            rejected_status = exc.status_code
+        check("test endpoint refuses a number that is not the caller's", rejected_status == 400)
 
         # --- 10. logging hygiene ---
         joined = " | ".join(_log_records)

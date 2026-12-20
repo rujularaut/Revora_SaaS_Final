@@ -20,7 +20,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Set the SQLAlchemy URL from our application settings (.env)
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# "%" is escaped because URL-encoded passwords would otherwise be read as interpolation.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # add your model's MetaData object here
 # for 'autogenerate' support

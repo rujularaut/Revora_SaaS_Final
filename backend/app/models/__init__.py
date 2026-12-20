@@ -10,6 +10,8 @@ from app.models.admin import Plan, Coupon
 from app.models.support import SupportTicket
 from app.models.billing import Invoice
 from app.models.offer import Offer
+from app.models.google import GoogleConnection, GoogleLocationLink, GoogleOAuthState
+from app.models.auth_security import PhoneVerification, RateLimitCounter
 
 __all__ = [
     "Base",
@@ -27,4 +29,9 @@ __all__ = [
     "SupportTicket",
     "Invoice",
     "Offer",
+    "GoogleConnection",
+    "GoogleLocationLink",
+    "GoogleOAuthState",
+    "PhoneVerification",
+    "RateLimitCounter",
 ]

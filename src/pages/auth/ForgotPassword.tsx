@@ -25,7 +25,7 @@ export default function ForgotPassword() {
       });
 
       setSubmitted(true);
-      toast.success(res.message || "Password reset email sent!");
+      toast.info(res.message);
     } catch (err: any) {
       toast.error(err.message || "Failed to process request. Please try again.");
     } finally {
@@ -51,7 +51,7 @@ export default function ForgotPassword() {
           <div>
             <h3 className="font-semibold text-lg">Check Your Email</h3>
             <p className="text-xs text-muted-foreground mt-2 leading-relaxed">
-              We've sent a password reset link to <strong className="text-foreground">{email}</strong>. Please check your Gmail inbox (and Spam folder if needed) and click the link to reset your password.
+              If an account exists for <strong className="text-foreground">{email}</strong>, a password reset link is on its way. Please check your inbox (and Spam folder if needed) and click the link to reset your password.
             </p>
           </div>
 

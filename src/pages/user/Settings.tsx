@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/dashboard/StatCard";
 import { useAuth } from "@/lib/auth";
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
+import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
 import { toast } from "sonner";
 import {
   Building2,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 
 export default function Settings() {
-  const { user, refreshUser, logout } = useAuth();
+  const { user, refreshUser, logout, replaceToken } = useAuth();
   const [activeTab, setActiveTab] = useState<"business" | "user" | "security" | "export" | "danger">("business");
 
   // Business form
@@ -33,6 +34,10 @@ export default function Settings() {
     country: user?.country || "India",
   });
   const [savingUser, setSavingUser] = useState(false);
+  // Valid for one specific number only.
+  const [verifiedPhone, setVerifiedPhone] = useState({ phone: "", token: "" });
+  const phoneChanged = userForm.phone.trim() !== "" && !isSamePhone(userForm.phone, user?.phone);
+  const phoneVerified = verifiedPhone.token !== "" && isSamePhone(verifiedPhone.phone, userForm.phone);
 
   // Password change form
   const [pwdForm, setPwdForm] = useState({
@@ -91,6 +96,10 @@ export default function Settings() {
       toast.error("Full name cannot be blank.");
       return;
     }
+    if (phoneChanged && !phoneVerified) {
+      toast.error("Please verify the new phone number first.");
+      return;
+    }
 
     setSavingUser(true);
     try {
@@ -99,6 +108,7 @@ export default function Settings() {
         data: {
           full_name: userForm.fullName.trim(),
           phone: userForm.phone.trim() || null,
+          phone_verification_token: phoneChanged ? verifiedPhone.token : null,
           country: userForm.country,
         },
       });
@@ -130,14 +140,15 @@ export default function Settings() {
 
     setSavingPwd(true);
     try {
-      await apiClient("/auth/change-password", {
+      const res = await apiClient<{ access_token: string }>("/auth/change-password", {
         method: "PUT",
         data: {
           current_password: pwdForm.currentPassword,
           new_password: pwdForm.newPassword,
         },
       });
-      toast.success("Password changed successfully!");
+      replaceToken(res.access_token);
+      toast.success("Password changed. Other devices have been signed out.");
       setPwdForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
     } catch (err: any) {
       toast.error(err.message || "Failed to change password. Verify your current password.");
@@ -354,6 +365,14 @@ export default function Settings() {
                   />
                 </div>
               </div>
+
+              {phoneChanged && !phoneVerified && (
+                <PhoneVerification
+                  key={userForm.phone}
+                  phone={userForm.phone}
+                  onVerified={(token) => setVerifiedPhone({ phone: userForm.phone, token })}
+                />
+              )}
 
               <div className="pt-2">
                 <button

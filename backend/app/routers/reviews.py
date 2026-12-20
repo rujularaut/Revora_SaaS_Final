@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -76,6 +77,12 @@ def map_review_to_response(r: Review) -> ReviewResponse:
             r.final_reply_text if r.action_status == "EDITED" else None
         ),
     )
+
+
+def render_alert_template(template: str, **values: str) -> str:
+    """Fill in {name} placeholders. Not str.format: users write these templates, and its
+    format specs (such as a huge padding width) could exhaust the server's memory."""
+    return re.sub(r"\{(\w+)\}", lambda match: values.get(match.group(1), match.group(0)), template)
 
 
 def is_negative_review(sentiment: str, rating: int) -> bool:
@@ -229,23 +236,14 @@ async def create_review(
         # Normalize up-front so an unset/placeholder number is skipped instead of dialed.
         target_phone = normalize_phone_number(configured_phone)
         if wa_settings and wa_settings.alert_template:
-            try:
-                alert_msg = wa_settings.alert_template.format(
-                    location=location.name,
-                    customer=req.reviewer_name,
-                    rating=req.rating,
-                    review_text=req.text or 'No review text',
-                    ai_reply=ai_draft
-                )
-            except Exception:
-                alert_msg = (
-                    f"🚨 TICKREPLY URGENT REVIEW ALERT 🚨\n"
-                    f"Location: {location.name}\n"
-                    f"Customer: {req.reviewer_name}\n"
-                    f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
-                    f"Review: \"{req.text or 'No review text'}\"\n"
-                    f"Suggested AI Draft: {ai_draft}"
-                )
+            alert_msg = render_alert_template(
+                wa_settings.alert_template,
+                location=location.name,
+                customer=req.reviewer_name,
+                rating=str(req.rating),
+                review_text=req.text or "No review text",
+                ai_reply=ai_draft,
+            )
         else:
             alert_msg = (
                 f"🚨 TICKREPLY URGENT REVIEW ALERT 🚨\n"
