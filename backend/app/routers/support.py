@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
 from app.core.database import get_db
+from app.core.rate_limit import enforce
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.support import SupportTicket
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/support", tags=["Support"])
 class CreateTicketRequest(BaseModel):
     subject: str = Field(min_length=3, max_length=255)
     category: str = Field(default="Technical Support", max_length=100)
-    description: str = Field(min_length=5)
+    description: str = Field(min_length=5, max_length=5000)
     priority: str = Field(default="Normal", max_length=50)
 
 
@@ -59,6 +60,7 @@ async def create_ticket(
     """
     Submit a new support ticket and record it in PostgreSQL.
     """
+    await enforce(("support-ticket", str(current_user.id), 10, 3600))
     business_id = current_user.businesses[0].id if current_user.businesses else None
 
     ticket = SupportTicket(

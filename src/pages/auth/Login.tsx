@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Link, useNavigate, Navigate } from "react-router-dom";
 import { AuthShell, Field } from "@/components/auth/AuthShell";
 import { useAuth } from "@/lib/auth";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 export default function Login() {
-  const { login, token, user } = useAuth();
+  const { login, user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
@@ -14,7 +15,7 @@ export default function Login() {
   const [rememberMe, setRememberMe] = useState(true);
 
   // If already logged in, redirect properly once user profile is loaded
-  if (token && user) {
+  if (user) {
     if (user.role === "admin") {
       return <Navigate to="/admin" replace />;
     }
@@ -33,8 +34,8 @@ export default function Login() {
       await login({ email: email.trim(), password, rememberMe });
       toast.success("Welcome back!");
       navigate("/app");
-    } catch (err: any) {
-      toast.error(err.message || "Invalid email or password.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setLoading(false);
     }

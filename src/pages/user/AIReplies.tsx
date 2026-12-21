@@ -1,31 +1,23 @@
 import { useState, useEffect } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
-import { StatusBadge } from "@/components/dashboard/StatusBadge";
-import { Bot, Sparkles, ShieldCheck, Zap, Loader2, RotateCw } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Bot, Sparkles, Loader2, RotateCw } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 
 const tones = ["Warm", "Casual", "Formal", "Professional", "Friendly", "Apologetic", "Premium"];
 const langs = ["English", "Auto-detect"];
-const modes = [
-  {
-    k: "Safe",
-    icon: ShieldCheck,
-    t: "Safe Mode",
-    d: "Every AI generated reply requires your approval before posting to Google.",
-  },
-  {
-    k: "Auto",
-    icon: Zap,
-    t: "Auto Mode",
-    d: "Automatically publishes replies to 4-5★ reviews while holding negative reviews for approval.",
-  },
-];
+
+interface AiSettings {
+  default_tone?: string;
+  language_preference?: string;
+  custom_instructions?: string;
+}
 
 export default function AIReplies() {
   const [tone, setTone] = useState("Warm");
   const [lang, setLang] = useState("Auto-detect");
-  const [mode, setMode] = useState("Safe");
   const [instructions, setInstructions] = useState(
     "Always thank customers warmly, keep replies concise, and mention our business name."
   );
@@ -34,22 +26,22 @@ export default function AIReplies() {
 
   // Dynamic live preview generator state
   const [previewReview, setPreviewReview] = useState("The ambience was incredible and food was delicious! Service was very attentive.");
-  const [generatedDraft, setGeneratedDraft] = useState<string>("");
+  const [preview, setPreview] = useState<{ text: string; tone: string; isTemplate: boolean } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [generatingPreview, setGeneratingPreview] = useState(false);
 
   useEffect(() => {
     const fetchSettings = async () => {
       try {
         setLoading(true);
-        const data = await apiClient<any>("/settings/ai");
+        const data = await apiClient<AiSettings>("/settings/ai");
         if (data) {
           if (data.default_tone) setTone(data.default_tone);
           if (data.language_preference) setLang(data.language_preference);
-          if (data.automation_mode) setMode(data.automation_mode);
           if (data.custom_instructions) setInstructions(data.custom_instructions);
         }
-      } catch (err: any) {
-        toast.error(err.message || "Failed to load AI settings");
+      } catch (err) {
+        toast.error(messageOf(err));
       } finally {
         setLoading(false);
       }
@@ -57,34 +49,29 @@ export default function AIReplies() {
     fetchSettings();
   }, []);
 
-  const generateDynamicPreview = async (selectedTone = tone) => {
+  const generatePreview = async () => {
     setGeneratingPreview(true);
+    setPreviewError(null);
     try {
-      const res = await apiClient<any>("/settings/ai/preview", {
+      const res = await apiClient<{ generated_draft: string; ai_status: string }>("/settings/ai/preview", {
         method: "POST",
         data: {
-          tone: selectedTone,
+          tone,
           review_text: previewReview,
-          reviewer_name: "Rahul Sharma",
+          reviewer_name: "Example Customer",
           rating: 5,
           custom_instructions: instructions,
           language_preference: lang,
         },
       });
-      setGeneratedDraft(res.generated_draft);
-    } catch {
-      // Fallback
-      setGeneratedDraft(`Thank you for your review, Rahul! We are delighted you had a great experience.`);
+      setPreview({ text: res.generated_draft, tone, isTemplate: res.ai_status === "fallback" });
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(messageOf(err));
     } finally {
       setGeneratingPreview(false);
     }
   };
-
-  useEffect(() => {
-    if (!loading) {
-      generateDynamicPreview(tone);
-    }
-  }, [tone, loading]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -95,12 +82,11 @@ export default function AIReplies() {
           default_tone: tone,
           custom_instructions: instructions,
           language_preference: lang,
-          automation_mode: mode,
         },
       });
-      toast.success("AI voice and automation settings saved in PostgreSQL!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save AI settings");
+      toast.success("AI settings saved.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -110,7 +96,7 @@ export default function AIReplies() {
     <>
       <PageHeader
         title="AI Voice & Tone Setup"
-        subtitle="Fine-tune your brand's AI persona, auto-reply rules, and prompt parameters."
+        subtitle="How AI should sound when it drafts a reply for you. AI drafts are not available for Google reviews yet."
       />
 
       <div className="grid lg:grid-cols-3 gap-6">
@@ -142,7 +128,7 @@ export default function AIReplies() {
           <div className="card-soft p-6">
             <h3 className="font-serif text-xl mb-1 font-semibold">Custom Business Prompt Directives</h3>
             <p className="text-xs text-muted-foreground mb-3">
-              Special instructions injected into every AI reply generation (e.g. mention brand tagline, offering a phone number for grievances).
+              Special instructions for every AI draft (e.g. mention brand tagline, offering a phone number for grievances).
             </p>
             <textarea
               rows={3}
@@ -179,30 +165,11 @@ export default function AIReplies() {
           {/* Automation Mode */}
           <div className="card-soft p-6 space-y-4">
             <div>
-              <h3 className="font-serif text-xl font-semibold">Automation Engine Mode</h3>
-              <p className="text-xs text-muted-foreground">
-                Control auto-publishing safety parameters.
+              <h3 className="font-serif text-xl font-semibold">Approval</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                You decide on every draft. For a single location you can turn on automatic approval of manually added reviews with
+                4 or 5 stars, under <Link to="/app/locations" className="underline">Locations</Link>. Nothing is published to Google yet.
               </p>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-4">
-              {modes.map((m) => (
-                <button
-                  key={m.k}
-                  type="button"
-                  onClick={() => setMode(m.k)}
-                  className={`text-left p-5 rounded-2xl border transition-all ${
-                    mode === m.k ? "border-primary bg-primary/[0.03] ring-1 ring-primary shadow-sm" : "border-border hover:bg-muted/40"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <m.icon className="size-6 text-primary" />
-                    {mode === m.k && <StatusBadge tone="paid">Active</StatusBadge>}
-                  </div>
-                  <h4 className="mt-3 font-serif text-lg font-semibold text-foreground">{m.t}</h4>
-                  <p className="mt-1 text-xs text-muted-foreground leading-relaxed">{m.d}</p>
-                </button>
-              ))}
             </div>
 
             <div className="flex justify-end pt-2">
@@ -223,20 +190,12 @@ export default function AIReplies() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="size-4 text-primary" />
-              <span className="text-xs font-bold uppercase tracking-wider text-primary">Live AI Preview</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-primary">Preview</span>
             </div>
-            <button
-              onClick={() => generateDynamicPreview(tone)}
-              disabled={generatingPreview}
-              className="text-muted-foreground hover:text-foreground transition p-1"
-              title="Regenerate Preview"
-            >
-              <RotateCw className={`size-3.5 ${generatingPreview ? "animate-spin text-primary" : ""}`} />
-            </button>
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">Test Review Input:</label>
+            <label className="text-[11px] font-medium text-muted-foreground">Example review:</label>
             <textarea
               rows={2}
               value={previewReview}
@@ -245,24 +204,28 @@ export default function AIReplies() {
             />
           </div>
 
-          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-xs space-y-2">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-              <Bot className="size-3.5" /> Generated Output ({tone} Tone)
-            </div>
-            {generatingPreview ? (
-              <div className="flex items-center gap-2 py-4 text-muted-foreground">
-                <Loader2 className="size-4 animate-spin text-primary" />
-                <span>Running AI prompt engine...</span>
+          <button
+            onClick={generatePreview}
+            disabled={generatingPreview || loading || !previewReview.trim()}
+            className="rounded-full border border-border px-4 py-2 text-xs font-semibold hover:bg-muted transition flex items-center gap-2 disabled:opacity-50"
+          >
+            <RotateCw className={`size-3.5 ${generatingPreview ? "animate-spin text-primary" : ""}`} />
+            {generatingPreview ? "Writing..." : "Write a preview"}
+          </button>
+
+          {previewError && <p role="alert" className="text-xs text-destructive">{previewError}</p>}
+          {preview && !generatingPreview && (
+            <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-xs space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                <Bot className="size-3.5" /> {preview.isTemplate ? "Standard template" : `AI draft (${preview.tone} tone)`}
               </div>
-            ) : (
-              <p className="text-foreground/90 italic leading-relaxed">
-                "{generatedDraft || "Thank you for visiting! We appreciate your kind feedback."}"
-              </p>
-            )}
-          </div>
+              <p className="text-foreground/90 italic leading-relaxed">&ldquo;{preview.text}&rdquo;</p>
+              {preview.isTemplate && <p className="text-muted-foreground">AI is not available right now, so this is not an AI draft.</p>}
+            </div>
+          )}
 
           <p className="text-[11px] text-muted-foreground leading-normal">
-            This preview simulates the actual response draft your customers will receive based on your active tone and prompt directives.
+            Written for the example above with the settings on this page, also if they are not saved yet.
           </p>
         </div>
       </div>

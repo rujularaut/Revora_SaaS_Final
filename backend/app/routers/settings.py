@@ -7,9 +7,10 @@ from sqlalchemy import select
 from app.core.database import get_db
 from app.core.ai import generate_ai_reply
 from app.core import phone_verification
-from app.core.rate_limit import enforce
+from app.core.rate_limit import enforce, enforce_ai
 from app.core.whatsapp import normalize_phone_number, send_whatsapp_alert
 from app.routers.auth import get_current_user
+from app.routers.plan_access import require_plan
 from app.models.user import User
 from app.models.business import Business
 from app.models.settings import AISettings, WhatsAppSettings
@@ -32,17 +33,19 @@ class UpdateBusinessRequest(BaseModel):
 
 
 class AIPreviewRequest(BaseModel):
-    tone: str = Field(default="Warm")
-    review_text: str = Field(default="The ambience was great and the food was delicious! Service was slightly slow though.")
-    reviewer_name: str = Field(default="Rahul Sharma")
-    rating: int = Field(default=4)
-    custom_instructions: Optional[str] = None
-    language_preference: Optional[str] = "Auto-detect"
+    tone: str = Field(default="Warm", max_length=50)
+    review_text: str = Field(max_length=5000, default="The ambience was great and the food was delicious! Service was slightly slow though.")
+    reviewer_name: str = Field(default="Rahul Sharma", max_length=255)
+    rating: int = Field(default=4, ge=1, le=5)
+    custom_instructions: Optional[str] = Field(default=None, max_length=2000)
+    language_preference: Optional[str] = Field(default="Auto-detect", max_length=50)
 
 
 class WhatsAppTestRequest(BaseModel):
-    phone_number: str = Field(min_length=5)
-    sample_text: Optional[str] = "Hello! This is a test alert from TickReply for your Google Reviews."
+    phone_number: str = Field(min_length=5, max_length=50)
+    sample_text: Optional[str] = Field(
+        default="Hello! This is a test alert from TickReply for your Google Reviews.", max_length=4000
+    )
 
 
 @router.get("/ai", response_model=AISettingsResponse)
@@ -111,7 +114,7 @@ async def update_ai_settings(
     return settings
 
 
-@router.post("/ai/preview")
+@router.post("/ai/preview", dependencies=[Depends(require_plan)])
 async def preview_ai_generation(
     req: AIPreviewRequest,
     current_user: User = Depends(get_current_user),
@@ -120,7 +123,10 @@ async def preview_ai_generation(
     Generate a dynamic AI reply preview based on current tone settings and sample review.
     """
     business = current_user.businesses[0] if current_user.businesses else None
-    biz_name = business.name if business else "our team"
+    if not business:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+    await enforce_ai(business.id)
+    biz_name = business.name
     result = await generate_ai_reply(
         review_text=req.review_text,
         rating=req.rating,
@@ -135,7 +141,8 @@ async def preview_ai_generation(
         "reviewer_name": req.reviewer_name,
         "tone": req.tone,
         "generated_draft": result["reply"],
-        "mode": "Dynamic AI Engine",
+        # "fallback": AI was not available, and this is a standard template.
+        "ai_status": result.get("status"),
     }
 
 
@@ -212,7 +219,7 @@ async def update_whatsapp_settings(
     return settings
 
 
-@router.post("/whatsapp/test")
+@router.post("/whatsapp/test", dependencies=[Depends(require_plan)])
 async def send_test_whatsapp(
     req: WhatsAppTestRequest,
     current_user: User = Depends(get_current_user),
@@ -252,7 +259,8 @@ async def send_test_whatsapp(
     if delivered:
         message = f"Test alert accepted by Twilio for {result.get('recipient')}."
     else:
-        message = result.get("detail") or f"Test alert was not sent (status: {status_value})."
+        # The exact reason names server settings; it is in the server log.
+        message = "The test message could not be sent. WhatsApp messages may not be available right now."
 
     return {
         "success": delivered,
@@ -261,7 +269,7 @@ async def send_test_whatsapp(
         "status": status_value,
         "provider": result.get("provider"),
         "sid": result.get("sid"),
-        "detail": result.get("detail"),
+        "detail": message,
     }
 
 

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureGoogleOAuthReturn, takeGoogleOAuthResult } from "@/lib/googleOAuth";
 import GoogleProfile from "@/pages/user/GoogleProfile";
@@ -68,7 +68,6 @@ describe("GoogleProfile", () => {
   });
 
   it("completes a returned authorization with the user's session", async () => {
-    sessionStorage.setItem("revora_token", "session-token");
     window.history.replaceState(null, "", "/?code=abc&state=xyz");
     captureGoogleOAuthReturn();
     const fetchMock = mockApi(() => [200, status({ status: "connected", verified: true, google_email: "o@x.test" })]);
@@ -77,7 +76,7 @@ describe("GoogleProfile", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toContain("/google/oauth/complete");
     expect(JSON.parse(init.body as string)).toEqual({ code: "abc", state: "xyz" });
-    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer session-token");
+    expect(init.credentials).toBe("include");
   });
 
   it("does not report success when completion fails", async () => {
@@ -88,5 +87,42 @@ describe("GoogleProfile", () => {
     render(<GoogleProfile />);
     expect(await screen.findByText("Connect Google")).toBeInTheDocument();
     expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  const profiles = [{ name: "locations/1", title: "Shop", address: "", city: "" }];
+  const linking = (own: { id: number; name: string }[], limit: number, links: unknown[] = []) =>
+    mockApi((url) => {
+      if (url.includes("/google/status")) return [200, status({ status: "connected", verified: true, links })];
+      if (url.includes("/google/accounts")) return [200, [{ name: "accounts/1", display_name: "Biz" }]];
+      if (url.includes("/google/locations")) return [200, profiles];
+      if (url.includes("/billing/subscription")) return [200, { locations_limit: limit }];
+      return [200, own];
+    });
+
+  it("links to the existing location when the plan has no room for another", async () => {
+    const fetchMock = linking([{ id: 7, name: "Main Outlet" }], 1);
+    render(<GoogleProfile />);
+    fireEvent.click(await screen.findByText("Load from Google"));
+    expect(await screen.findByLabelText("TickReply location for Shop")).toHaveValue("7");
+    expect(screen.queryByText("Add as new location")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/google/links"))).toBe(true));
+    const [, init] = fetchMock.mock.calls.find(([url]) => url.endsWith("/google/links"))!;
+    expect(JSON.parse(init.body as string).location_id).toBe(7);
+  });
+
+  it("says so when every location of the plan is linked", async () => {
+    linking([{ id: 7, name: "Main Outlet" }], 1, [{ location_id: 7, location_name: "Main Outlet", google_location: "locations/2", google_title: "Other" }]);
+    render(<GoogleProfile />);
+    fireEvent.click(await screen.findByText("Load from Google"));
+    expect(await screen.findByText(/Your plan covers 1 location, all in use/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
+  });
+
+  it("offers a new location when there is room", async () => {
+    linking([{ id: 7, name: "Main Outlet" }], 5);
+    render(<GoogleProfile />);
+    fireEvent.click(await screen.findByText("Load from Google"));
+    expect(await screen.findByLabelText("TickReply location for Shop")).toHaveValue("new");
   });
 });

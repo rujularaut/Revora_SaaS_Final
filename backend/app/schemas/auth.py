@@ -1,4 +1,3 @@
-from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Annotated, Optional
 
@@ -36,11 +35,15 @@ class UserSignupBase(BaseModel):
 class UserSignupRequest(UserSignupBase):
     # Returned by /auth/verify-otp; proves this phone number was verified.
     phone_verification_token: str = Field(min_length=20, max_length=100)
+    # Required once the documents are published: see /auth/signup-status.
+    accepted_documents: bool = False
 
 
 class UserLoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    # False: the browser forgets the session when it is closed.
+    remember_me: bool = True
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -48,12 +51,12 @@ class ForgotPasswordRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str = Field(min_length=10)
+    token: str = Field(min_length=10, max_length=2000)
     new_password: NewPassword
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str = Field(min_length=1)
+    current_password: str = Field(min_length=1, max_length=128)
     new_password: NewPassword
 
 
@@ -74,18 +77,13 @@ class UserResponse(BaseModel):
     role: str
     business_name: Optional[str] = None
     business_category: Optional[str] = None
-    current_plan_slug: Optional[str] = "starter"
-    billing_cycle: Optional[str] = "monthly"
-    subscription_status: Optional[str] = "trial"
-    subscription_renews_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
 
 
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+class SessionResponse(BaseModel):
+    """The session itself is only in the cookie, where scripts cannot read it."""
     user: UserResponse
 
 

@@ -38,7 +38,16 @@ class User(TimeStampedModel):
     # Part of every session token. Replacing it signs the user out everywhere.
     session_key: Mapped[str] = mapped_column(String(64), default=new_session_key, nullable=False)
 
-    # Subscription & Billing fields
+    # The trial. A second account of the same person gets the end of the first: app/core/trials.py.
+    trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Since when a dispute about the running plan pauses it and its time: app/core/payments.py. A
+    # pause that begins with a later period is only stored with the next change; ask
+    # app/core/subscription.py:paused_since.
+    billing_held_since: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Written by older versions. Only read for plans that were activated without a payment; what a
+    # customer may use is decided in app/core/subscription.py.
     current_plan_slug: Mapped[Optional[str]] = mapped_column(String(50), default="starter", nullable=True)
     billing_cycle: Mapped[Optional[str]] = mapped_column(String(20), default="monthly", nullable=True)
     subscription_status: Mapped[Optional[str]] = mapped_column(String(50), default="trial", nullable=True)

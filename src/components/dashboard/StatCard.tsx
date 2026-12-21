@@ -1,7 +1,8 @@
 import { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function StatCard({ label, value, hint, icon: Icon, trend, className }: { label: string; value: ReactNode; hint?: string; icon?: any; trend?: string; className?: string }) {
+export function StatCard({ label, value, hint, icon: Icon, trend, className }: { label: string; value: ReactNode; hint?: string; icon?: LucideIcon; trend?: string; className?: string }) {
   return (
     <div className={cn("card-soft p-5", className)}>
       <div className="flex items-center justify-between">
@@ -31,7 +32,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
-export function EmptyState({ icon: Icon, title, message, action }: { icon?: any; title: string; message: string; action?: ReactNode }) {
+export function EmptyState({ icon: Icon, title, message, action }: { icon?: LucideIcon; title: string; message: string; action?: ReactNode }) {
   return (
     <div className="card-soft p-12 text-center">
       {Icon && <div className="size-12 rounded-xl bg-bloom-soft text-bloom grid place-items-center mx-auto mb-4"><Icon className="size-6" /></div>}

@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { AuthShell, Field } from "@/components/auth/AuthShell";
 import { useAuth } from "@/lib/auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 
 export default function AdminLogin() {
@@ -18,8 +19,8 @@ export default function AdminLogin() {
     try {
       await login({ email: email.trim(), password });
       navigate("/admin");
-    } catch (err: any) {
-      toast.error(err.message || "Unable to sign in.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setLoading(false);
     }

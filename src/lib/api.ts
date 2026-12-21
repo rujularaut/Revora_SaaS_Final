@@ -5,6 +5,18 @@ export const SESSION_EXPIRED_EVENT = "tickreply:session-expired";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
 
+/**
+ * The session is in an HttpOnly cookie, which this code cannot read and a script injected into
+ * the page cannot steal. Here we only count the sessions of this page, to recognise late answers.
+ */
+let currentSession = 0;
+let sessionCount = 0;
+
+/** Called when the user is signed in, signed out, or got a new session. */
+export function markSession(active: boolean): void {
+  currentSession = active ? ++sessionCount : 0;
+}
+
 interface RequestOptions extends RequestInit {
   data?: unknown;
 }
@@ -27,21 +39,20 @@ export class ApiRequestError extends Error {
  * Low-level authenticated request helper.
  *
  * Returns the raw `Response` so callers can read non-JSON payloads (for example the
- * HTML invoice receipt) while still going through the shared token/error handling.
+ * HTML invoice receipt) while still going through the shared session/error handling.
  */
 export async function apiClientRaw(endpoint: string, options: RequestOptions = {}): Promise<Response> {
-  const token = localStorage.getItem("revora_token") || sessionStorage.getItem("revora_token");
+  const session = currentSession;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    // The server requires this for changes. Other websites cannot send it.
+    "X-Requested-With": "TickReply",
     ...(options.headers as Record<string, string>),
   };
 
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
   const config: RequestInit = {
     ...options,
+    credentials: "include",
     headers,
   };
 
@@ -52,7 +63,7 @@ export async function apiClientRaw(endpoint: string, options: RequestOptions = {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${endpoint}`, config);
-  } catch (err: any) {
+  } catch {
     throw new ApiRequestError(
       {
         detail: "Unable to connect to TickReply backend API server. Please verify the backend is running.",
@@ -62,9 +73,8 @@ export async function apiClientRaw(endpoint: string, options: RequestOptions = {
     );
   }
 
-  // Only if this very token is still in use: a late answer must not end a newer session.
-  const currentToken = localStorage.getItem("revora_token") || sessionStorage.getItem("revora_token");
-  if (response.status === 401 && token && token === currentToken) {
+  // Only if that very session is still in use: a late answer must not end a newer one.
+  if (response.status === 401 && session !== 0 && session === currentSession) {
     window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
 

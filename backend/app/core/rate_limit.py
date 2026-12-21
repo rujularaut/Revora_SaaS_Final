@@ -77,6 +77,11 @@ async def enforce(*limits: Limit) -> None:
         )
 
 
+async def enforce_ai(business_id: int) -> None:
+    """Shared by everything that asks an AI provider: each request costs money."""
+    await enforce(("ai", str(business_id), 60, 3600))
+
+
 async def reset(scope: str, identifier: str) -> None:
     """Forget a counter, e.g. after a successful login."""
     async with AsyncSessionLocal() as db:

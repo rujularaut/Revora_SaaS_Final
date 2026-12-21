@@ -5,6 +5,9 @@ export type ReplyStatus = "Waiting" | "Posted" | "Pending" | "Skipped" | "Failed
 /** Canonical review lifecycle shown on the dashboard. */
 export type ActionStatus = "WAITING" | "APPROVED" | "EDITING" | "EDITED" | "SKIPPED";
 
+/** Where the reply is, as calculated by the server. See lib/reply-stage.ts for the wording. */
+export type ReplyStage = ActionStatus | "UNCONFIRMED" | "REPLIED_ON_GOOGLE" | "PUBLISHED" | "REJECTED" | "FAILED";
+
 /**
  * Google Business Profile is not integrated yet, so the backend only ever writes
  * NOT_CONNECTED. "POSTED" is reserved for when that API actually exists.
@@ -29,16 +32,23 @@ export interface UserProfileResponse {
   role: UserRole;
   business_name?: string | null;
   business_category?: string | null;
-  current_plan_slug?: string | null;
-  billing_cycle?: string | null;
-  subscription_status?: string | null;
-  subscription_renews_at?: string | null;
 }
 
-export interface TokenResponse {
-  access_token: string;
-  token_type: "bearer";
+/** The session itself is only in the cookie of this answer. */
+export interface SessionResponse {
   user: UserProfileResponse;
+}
+
+/** One entry of the permanent record of administrator actions. */
+export interface AuditEntry {
+  id: number;
+  occurred_at: string;
+  actor_id: number | null;
+  actor_email: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  outcome: "success" | "unchanged" | "refused" | "failed";
 }
 
 export interface GoogleStatus {
@@ -69,6 +79,8 @@ export interface GoogleLocation {
 export interface LocationSummary {
   id: number;
   name: string;
+  /** False: paused, because the plan covers fewer locations. */
+  in_plan?: boolean;
 }
 
 export interface ReviewResponse {
@@ -78,7 +90,8 @@ export interface ReviewResponse {
   rating: number;
   text: string;
   review_date: string;
-  sentiment: string;
+  /** null: not available, as for every Google review. */
+  sentiment: string | null;
   ai_draft: string;
   user_action: UserAction;
   reply_status: ReplyStatus;
@@ -92,4 +105,10 @@ export interface ReviewResponse {
   action_status?: ActionStatus;
   google_posting_status?: GooglePostingStatus;
   edited_reply?: string | null;
+  from_google?: boolean;
+  reply_stage: ReplyStage;
+  /** The reply that was found on Google, whoever wrote it. */
+  google_reply_text?: string | null;
+  /** "fallback": a standard template, because AI was not available. */
+  ai_status?: string | null;
 }

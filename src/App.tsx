@@ -20,6 +20,7 @@ import Signup from "@/pages/auth/Signup";
 import ForgotPassword from "@/pages/auth/ForgotPassword";
 import ResetPassword from "@/pages/auth/ResetPassword";
 import AdminLogin from "@/pages/auth/AdminLogin";
+import AdminAuditLog from "@/pages/admin/AdminAuditLog";
 
 import UserLayout from "@/pages/user/UserLayout";
 import Overview from "@/pages/user/Overview";
@@ -38,9 +39,10 @@ import Support from "@/pages/user/Support";
 import AdminLayout from "@/pages/admin/AdminLayout";
 import AdminOverview from "@/pages/admin/AdminOverview";
 import AdminUsers from "@/pages/admin/AdminUsers";
+import { AdminCoupons } from "@/pages/admin/AdminCoupons";
 import AdminPayments from "@/pages/admin/AdminPayments";
 import {
-  AdminBusinesses, AdminLocations, AdminReviewsMonitor, AdminSubscriptions, AdminCoupons,
+  AdminBusinesses, AdminLocations, AdminReviewsMonitor, AdminSubscriptions,
   AdminAIUsage, AdminWhatsAppLogs, AdminGoogleHealth, AdminPlans, AdminReports, AdminSupport, AdminSettings,
 } from "@/pages/admin/AdminPages";
 
@@ -151,6 +153,7 @@ const App = () => (
               <Route path="plans" element={<AdminPlans />} />
               <Route path="reports" element={<AdminReports />} />
               <Route path="support" element={<AdminSupport />} />
+              <Route path="audit-log" element={<AdminAuditLog />} />
               <Route path="settings" element={<AdminSettings />} />
             </Route>
 

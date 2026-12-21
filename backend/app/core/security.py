@@ -4,7 +4,7 @@ import hmac
 import bcrypt
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Union
-from jose import jwt, JWTError
+import jwt
 from app.core.config import settings
 
 
@@ -32,7 +32,7 @@ def get_password_hash(password: str) -> str:
 def create_access_token(
     subject: Union[str, Any],
     expires_delta: Optional[timedelta] = None,
-    session_key: Optional[str] = None,
+    claims: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Generate signed JWT access token."""
     if expires_delta:
@@ -40,9 +40,7 @@ def create_access_token(
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    to_encode = {"exp": expire, "sub": str(subject)}
-    if session_key:
-        to_encode["sid"] = session_key
+    to_encode = {**(claims or {}), "exp": expire, "sub": str(subject)}
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
@@ -55,9 +53,10 @@ def decode_access_token(token: str) -> Optional[str]:
 def decode_claims(token: str) -> Dict[str, Any]:
     """Return the claims of a valid token, or an empty dict."""
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        return payload
-    except JWTError:
+        return jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM], options={"require": ["exp", "sub"]}
+        )
+    except jwt.PyJWTError:
         return {}
 
 

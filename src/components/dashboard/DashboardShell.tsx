@@ -1,14 +1,16 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate, Navigate } from "react-router-dom";
+import { PlanNotice } from "@/components/billing/PlanNotice";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api";
 import type { ReviewResponse } from "@/lib/contracts";
-import { LogOut, Menu, X, Search, Bell, AlertTriangle, Loader2 } from "lucide-react";
+import { NEEDS_DECISION } from "@/lib/reply-stage";
+import { LogOut, Menu, X, Search, Bell, AlertTriangle, Loader2, type LucideIcon } from "lucide-react";
 
-export interface NavItem { to: string; label: string; icon: any; }
+export interface NavItem { to: string; label: string; icon: LucideIcon; }
 
-/** Cap on rows rendered inside the bell dropdown. The badge always shows the full total. */
+/** Cap on rows rendered inside the bell dropdown. */
 const MAX_VISIBLE_NOTIFICATIONS = 5;
 const ALERTS_PATH = "/app/alerts";
 
@@ -22,11 +24,12 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
   const { name, logout } = useAuth();
   const nav = useNavigate();
 
-  // Admin dashboard keeps the bell inert so the user review-alert endpoint is never hit.
+  // The bell and the search are about a user's own reviews, so administrators have neither.
   const isUserDashboard = brandSuffix !== "Admin";
 
   const [unresolved, setUnresolved] = useState<ReviewResponse[]>([]);
   const [bellLoading, setBellLoading] = useState(false);
+  const [bellFailed, setBellFailed] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
 
@@ -35,10 +38,12 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
     try {
       setBellLoading(true);
       const data = await apiClient<ReviewResponse[]>("/reviews/alerts/negative");
-      setUnresolved((data || []).filter((r) => r.action_status === "WAITING"));
+      setUnresolved((data || []).filter((r) => NEEDS_DECISION.includes(r.reply_stage)));
+      setBellFailed(false);
     } catch {
       // Never surface a toast here: a failing bell must not disturb the dashboard.
       setUnresolved([]);
+      setBellFailed(true);
     } finally {
       setBellLoading(false);
     }
@@ -81,6 +86,9 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
 
   const notificationCount = unresolved.length;
   const visible = unresolved.slice(0, MAX_VISIBLE_NOTIFICATIONS);
+  // A number of Google reviews is a total, and those are not available (see
+  // backend/app/core/review_metrics.py): then the bell only says that there is something.
+  const countable = !unresolved.some((r) => r.from_google);
   const badgeLabel = notificationCount > 99 ? "99+" : String(notificationCount);
 
   return (
@@ -126,7 +134,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
               <div className="text-sm font-medium truncate">{name || "User"}</div>
               <div className="text-xs text-muted-foreground truncate">{brandSuffix === "Admin" ? "Administrator" : "User"}</div>
             </div>
-            <button onClick={() => { logout(); nav("/"); }} className="p-1.5 hover:bg-secondary rounded-md" title="Sign out">
+            <button onClick={async () => { if (await logout()) nav("/"); }} className="p-1.5 hover:bg-secondary rounded-md" title="Sign out">
               <LogOut className="size-4 text-muted-foreground" />
             </button>
           </div>
@@ -138,22 +146,37 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
       {/* Main */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-20 bg-background/80 backdrop-blur-md border-b border-border h-14 flex items-center px-4 lg:px-8 gap-4">
-          <button className="lg:hidden p-1.5" onClick={() => setOpen(true)}><Menu className="size-5" /></button>
-          <div className="flex-1 max-w-md relative hidden sm:block">
-            <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input placeholder="Search reviews, locations, customers…" className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+          <button aria-label="Open menu" className="lg:hidden p-1.5" onClick={() => setOpen(true)}><Menu className="size-5" /></button>
+          <div className="flex-1">
+            {isUserDashboard && (
+              <form
+                role="search"
+                className="max-w-md relative hidden sm:block"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const search = String(new FormData(e.currentTarget).get("search") ?? "").trim();
+                  nav(search ? `/app/reviews?search=${encodeURIComponent(search)}` : "/app/reviews");
+                }}
+              >
+                <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input name="search" aria-label="Search all reviews" placeholder="Search reviews…" className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+              </form>
+            )}
           </div>
-          <div className="relative" ref={bellRef}>
+          {isUserDashboard && <div className="relative" ref={bellRef}>
             <button
               type="button"
               onClick={() => setBellOpen((v) => !v)}
-              aria-label="Notifications"
+              aria-label={notificationCount > 0 ? "Notifications, some need attention" : "Notifications"}
               aria-expanded={bellOpen}
               aria-haspopup="true"
               className="p-1.5 rounded-md hover:bg-secondary relative"
             >
               <Bell className="size-4" />
-              {notificationCount > 0 && (
+              {notificationCount > 0 && !countable && (
+                <span data-testid="bell-dot" className="absolute top-0.5 right-0.5 size-2 rounded-full bg-destructive" />
+              )}
+              {notificationCount > 0 && countable && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-semibold leading-4 text-center">
                   {badgeLabel}
                 </span>
@@ -168,8 +191,8 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
               >
                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-border">
                   <span className="text-sm font-semibold">Notifications</span>
-                  {notificationCount > 0 && (
-                    <span className="text-xs text-muted-foreground">{notificationCount} new</span>
+                  {notificationCount > 0 && countable && (
+                    <span className="text-xs text-muted-foreground">{notificationCount} waiting</span>
                   )}
                 </div>
 
@@ -178,10 +201,15 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
                     <Loader2 className="size-4 animate-spin" />
                     Loading…
                   </div>
+                ) : bellFailed ? (
+                  <div className="px-4 py-6 text-center space-y-1">
+                    <div className="text-sm font-medium">Could not load notifications</div>
+                    <button type="button" onClick={refreshNotifications} className="text-xs underline text-muted-foreground">Try again</button>
+                  </div>
                 ) : visible.length === 0 ? (
                   <div className="px-4 py-6 text-center space-y-0.5">
-                    <div className="text-sm font-medium">You&apos;re all caught up</div>
-                    <div className="text-xs text-muted-foreground">No new alerts</div>
+                    <div className="text-sm font-medium">Nothing needs your attention</div>
+                    <div className="text-xs text-muted-foreground">No negative reviews are waiting for you</div>
                   </div>
                 ) : (
                   <ul className="max-h-72 overflow-y-auto divide-y divide-border">
@@ -202,7 +230,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
                                 </span>
                               </div>
                               <div className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
-                                &ldquo;{truncate(review.text, 70)}&rdquo;
+                                {review.text ? <>&ldquo;{truncate(review.text, 70)}&rdquo;</> : "No written comment"}
                               </div>
                               <div className="text-[11px] font-medium text-destructive mt-1">
                                 Needs attention
@@ -228,17 +256,20 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
                 )}
               </div>
             )}
-          </div>
+          </div>}
         </header>
-        <main className="flex-1 p-4 md:p-8 max-w-[1400px] w-full mx-auto"><Outlet /></main>
+        <main className="flex-1 p-4 md:p-8 max-w-[1400px] w-full mx-auto">
+          {isUserDashboard && <PlanNotice />}
+          <Outlet />
+        </main>
       </div>
     </div>
   );
 }
 
 export function RoleGuard({ role, children }: { role: "user" | "admin"; children: ReactNode }) {
-  const { role: currentRole, token } = useAuth();
-  if (!token || !currentRole) return <Navigate to={role === "admin" ? "/admin/login" : "/login"} replace />;
+  const { role: currentRole } = useAuth();
+  if (!currentRole) return <Navigate to={role === "admin" ? "/admin/login" : "/login"} replace />;
   if (currentRole !== role) return <Navigate to={currentRole === "admin" ? "/admin" : "/app"} replace />;
   return <>{children}</>;
 }

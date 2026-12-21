@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
-import { MessageCircle, Mail, Phone, Loader2, CheckCircle2, Clock, Send, LifeBuoy } from "lucide-react";
+import { LoadError } from "@/components/dashboard/LoadState";
+import { Loader2, Clock, Send, LifeBuoy } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 
 interface TicketItem {
@@ -18,6 +20,7 @@ interface TicketItem {
 export default function Support() {
   const [tickets, setTickets] = useState<TicketItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [form, setForm] = useState({
@@ -32,8 +35,9 @@ export default function Support() {
       setLoading(true);
       const data = await apiClient<TicketItem[]>("/support/tickets");
       setTickets(data);
-    } catch {
-      // ignore
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -57,15 +61,15 @@ export default function Support() {
         data: form,
       });
       setTickets((prev) => [created, ...prev]);
-      toast.success("Support ticket logged! Our engineering team will review it.");
+      toast.success("Support ticket saved.");
       setForm({
         subject: "",
         category: "Technical Support",
         priority: "Normal",
         description: "",
       });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to submit support ticket.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSubmitting(false);
     }
@@ -75,30 +79,8 @@ export default function Support() {
     <>
       <PageHeader
         title="Help & Support Desk"
-        subtitle="Dedicated assistance for your account, Google integrations, and billing queries."
+        subtitle="Questions about your account, the Google connection or billing."
       />
-
-      {/* Support Channels */}
-      <div className="grid md:grid-cols-3 gap-4 mb-8">
-        <Channel
-          icon={MessageCircle}
-          label="Priority WhatsApp Support"
-          value="+91 91234 56789"
-          sub="Response within 15 mins"
-        />
-        <Channel
-          icon={Mail}
-          label="Official Email Desk"
-          value="support@tickreply.ai"
-          sub="Tickets answered 24/7"
-        />
-        <Channel
-          icon={Phone}
-          label="Account Escalation"
-          value="+91 80000 12345"
-          sub="Mon–Fri, 9am–7pm IST"
-        />
-      </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Ticket Creation Form */}
@@ -108,7 +90,7 @@ export default function Support() {
               <LifeBuoy className="size-4 text-primary" /> Open a Support Ticket
             </h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Submit your request and track resolution progress directly from your dashboard.
+              The state of your ticket is shown here.
             </p>
           </div>
 
@@ -135,7 +117,7 @@ export default function Support() {
                 >
                   <option value="Technical Support">Technical Support</option>
                   <option value="Google OAuth / Sync">Google OAuth / Sync</option>
-                  <option value="Billing & Invoicing">Billing & Invoicing</option>
+                  <option value="Billing & Payments">Billing & Payments</option>
                   <option value="Feature Request">Feature Request</option>
                 </select>
               </div>
@@ -148,7 +130,7 @@ export default function Support() {
                   className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
                 >
                   <option value="Normal">Normal</option>
-                  <option value="Urgent">Urgent (Immediate Review)</option>
+                  <option value="Urgent">Urgent</option>
                   <option value="Low">Low</option>
                 </select>
               </div>
@@ -187,6 +169,8 @@ export default function Support() {
             <div className="py-8 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
               <Loader2 className="size-4 animate-spin" /> Loading history...
             </div>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={fetchTickets} />
           ) : tickets.length === 0 ? (
             <div className="text-center py-8 text-xs text-muted-foreground bg-muted/20 rounded-xl border border-dashed border-border p-4">
               You haven't submitted any support tickets yet.
@@ -213,20 +197,5 @@ export default function Support() {
         </div>
       </div>
     </>
-  );
-}
-
-function Channel({ icon: Icon, label, value, sub }: { icon: any; label: string; value: string; sub: string }) {
-  return (
-    <div className="card-soft p-5 flex items-center gap-4 border border-border/80">
-      <div className="size-10 rounded-2xl bg-primary/10 text-primary grid place-items-center shrink-0">
-        <Icon className="size-5" />
-      </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">{label}</div>
-        <div className="font-semibold text-sm text-foreground">{value}</div>
-        <div className="text-[11px] text-muted-foreground mt-0.5">{sub}</div>
-      </div>
-    </div>
   );
 }

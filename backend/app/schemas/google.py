@@ -3,6 +3,8 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.ids import RowId
+
 
 class GoogleAuthorizationResponse(BaseModel):
     authorization_url: str
@@ -53,7 +55,7 @@ class GoogleLocationResponse(BaseModel):
 
 
 class GoogleReviewSyncResponse(BaseModel):
-    """Only returned when every review on Google was read and stored."""
+    """Only returned when every review on Google was read and those since linking were stored."""
     location_id: int
     started_at: datetime
     finished_at: datetime
@@ -63,10 +65,12 @@ class GoogleReviewSyncResponse(BaseModel):
     unchanged: int
     # Stored earlier but no longer listed by Google. They are kept.
     not_returned: int
+    # Written before the location was linked. They were not stored.
+    not_imported: int = 0
 
 
 class GoogleLinkRequest(BaseModel):
     account: str = Field(pattern=r"^accounts/\d{1,30}$")
     google_location: str = Field(pattern=r"^locations/\d{1,30}$")
     # Omit to create a new TickReply location from the Google profile.
-    location_id: Optional[int] = None
+    location_id: Optional[RowId] = None

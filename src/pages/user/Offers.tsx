@@ -2,8 +2,6 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { Tag, Loader2, Copy, Check, Sparkles, Plus, Trash2, ToggleLeft, ToggleRight, X } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
-import { getCountryByName } from "@/lib/countries";
 import { toast } from "sonner";
 
 interface OfferItem {
@@ -24,14 +22,11 @@ export default function Offers() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const { user } = useAuth();
 
   const [newTitle, setNewTitle] = useState("");
   const [newDiscount, setNewDiscount] = useState("15% OFF");
   const [newCode, setNewCode] = useState("");
   const [newDesc, setNewDesc] = useState("");
-
-  const userCountry = getCountryByName(user?.country || "India");
 
   const fetchOffers = async () => {
     try {
@@ -96,7 +91,7 @@ export default function Offers() {
           code: newCode,
           description: newDesc,
           valid_until: "Valid for 30 days",
-          platform: "Google & WhatsApp",
+          platform: "Not published",
           is_active: true,
         }),
       });
@@ -118,7 +113,7 @@ export default function Offers() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <PageHeader
           title="Promotions & Customer Offers"
-          subtitle={`Manage active promo codes and discounts published to your business profiles in ${userCountry.name}.`}
+          subtitle="A list of your promo codes. TickReply does not publish them or send them to customers."
         />
         <button
           onClick={() => setIsModalOpen(true)}
@@ -139,7 +134,7 @@ export default function Offers() {
               <Tag className="size-8 text-muted-foreground/40 mx-auto mb-3" />
               <p className="font-medium text-foreground">No active offers or promotion campaigns</p>
               <p className="text-xs text-muted-foreground mt-1">
-                Create a promo code to attract more positive reviews on Google & WhatsApp.
+                Add a promo code to keep track of it.
               </p>
               <button
                 onClick={() => setIsModalOpen(true)}
@@ -161,7 +156,7 @@ export default function Offers() {
                 <div>
                   <div className="flex items-center justify-between">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold">
-                      <Sparkles className="size-3" /> {o.platform}
+                      <Sparkles className="size-3" /> Not published
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -213,7 +208,7 @@ export default function Offers() {
 
                 <div className="mt-6 pt-4 border-t border-border/60 flex items-center justify-between text-xs">
                   <span className={`font-semibold ${o.is_active ? "text-emerald-500" : "text-amber-500"}`}>
-                    ● {o.is_active ? "Active & Syncing" : "Inactive"}
+                    ● {o.is_active ? "Active" : "Inactive"}
                   </span>
                   <button
                     onClick={() => handleCopy(o.code)}
@@ -241,7 +236,7 @@ export default function Offers() {
 
             <h3 className="text-lg font-bold text-foreground mb-1">Create Promotional Campaign</h3>
             <p className="text-xs text-muted-foreground mb-4">
-              Offer discounts to happy customers to incentivize repeat visits and 5-star reviews.
+              Save the details of a discount. Do not offer discounts in exchange for reviews: Google does not allow it.
             </p>
 
             <form onSubmit={handleCreateOffer} className="space-y-4">
@@ -286,7 +281,7 @@ export default function Offers() {
                 <label className="block text-xs font-semibold text-foreground mb-1">Description (Optional)</label>
                 <textarea
                   rows={2}
-                  placeholder="Valid on orders above $20 on Google/WhatsApp redemption."
+                  placeholder="e.g. Valid on orders above ₹500."
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   className="w-full rounded-xl border border-input bg-muted/20 px-3.5 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
@@ -306,7 +301,7 @@ export default function Offers() {
                   disabled={submitting}
                   className="rounded-full bg-primary text-primary-foreground px-5 py-2 text-xs font-semibold hover:opacity-90 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
                 >
-                  {submitting && <Loader2 className="size-3.5 animate-spin" />} Save & Launch Offer
+                  {submitting && <Loader2 className="size-3.5 animate-spin" />} Save Offer
                 </button>
               </div>
             </form>

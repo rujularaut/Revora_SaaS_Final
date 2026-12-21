@@ -1,9 +1,9 @@
 import { UtensilsCrossed, Scissors, Stethoscope, Dumbbell, GraduationCap, Hotel, Store, Briefcase } from "lucide-react";
 
 const segments = [
-  { i: UtensilsCrossed, t: "Restaurants", d: "Food quality, wait times, ambience — handled with grace." },
+  { i: UtensilsCrossed, t: "Restaurants", d: "Food quality, wait times, ambience." },
   { i: Scissors, t: "Salons", d: "Stylist mentions, service quality, repeat clientele." },
-  { i: Stethoscope, t: "Clinics", d: "HIPAA-aware tone for sensitive patient feedback." },
+  { i: Stethoscope, t: "Clinics", d: "Sensitive feedback, where you decide on every word." },
   { i: Dumbbell, t: "Gyms", d: "Trainer reviews, equipment feedback, member retention." },
   { i: GraduationCap, t: "Coaching Classes", d: "Parent reviews, results, faculty appreciation." },
   { i: Hotel, t: "Hotels", d: "Stay experience, housekeeping, concierge highlights." },
@@ -16,7 +16,7 @@ export default function WhoItsFor() {
     <section className="container py-24">
       <div className="text-center max-w-2xl mx-auto mb-16">
         <span className="eyebrow">Built for</span>
-        <h1 className="editorial-h1 mt-3">Loved by <span className="italic">small businesses</span> everywhere</h1>
+        <h1 className="editorial-h1 mt-3">Made for <span className="italic">small businesses</span></h1>
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {segments.map((s, i) => (

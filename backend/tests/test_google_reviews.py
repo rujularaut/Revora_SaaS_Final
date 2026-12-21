@@ -8,7 +8,7 @@ import pytest
 
 from app.core import google_client, google_reviews
 from app.core.google_client import GoogleError, Unauthorized
-from tests.conftest import alembic
+from tests.conftest import alembic, session_of
 from tests.test_google import ACCOUNT, G1, G2, age_tokens, connect, google, link, start, status_of, user  # noqa: F401
 
 URL = f"https://mybusiness.googleapis.com/v4/{ACCOUNT}/{G1}/reviews"
@@ -345,9 +345,11 @@ async def collect(db, location=G1):
 
 
 @pytest.fixture
-def linked(api, connect, user, google):  # noqa: F811
+def linked(api, connect, user, google, sql):  # noqa: F811
     connect(user)
     assert link(api, user).status_code == 201
+    # Linked before the simulated reviews were written: earlier ones are not imported.
+    sql("UPDATE google_location_links SET created_at = '2000-01-01'")
     return user
 
 
@@ -540,10 +542,10 @@ def test_link_to_another_tenants_location_is_refused(api, linked, make_user, sql
 
 
 def test_deleting_a_location_through_the_api_deletes_its_reviews(api, make_user, sql, insert):
-    token = api("POST", "/auth/login", json={"email": "owner@example.com", "password": "Original-pass-1"}).json()
+    token = api("POST", "/auth/login", json={"email": "owner@example.com", "password": "Original-pass-1"})
     assert insert(**GOOGLE_VALUES) is True
-    assert api("GET", "/reviews", token["access_token"]).json()[0]["location_name"] == "Main Outlet"
-    assert api("DELETE", "/locations/1", token["access_token"]).status_code == 204
+    assert api("GET", "/reviews", session_of(token)).json()[0]["location_name"] == "Main Outlet"
+    assert api("DELETE", "/locations/1", session_of(token)).status_code == 204
     assert sql("SELECT 1 FROM reviews") == []
 
 
@@ -556,7 +558,9 @@ def test_migration_keeps_existing_reviews_links_and_connections(api, linked, sql
                             "google_posting_status, location_id, business_id"),
                 ("google_location_links", "id, updated_at, business_id, connection_id, location_id, "
                                           "google_account_name, google_location_name, title"),
-                ("google_connections", "*"), ("locations", "*"), ("users", "*"),
+                ("google_connections", "*"), ("locations", "*"),
+                ("users", "id, created_at, updated_at, email, hashed_password, full_name, phone, country, role, is_active, session_key, "
+                          "current_plan_slug, subscription_status, subscription_renews_at"),
             )
         ]
 

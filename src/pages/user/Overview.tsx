@@ -2,25 +2,28 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { StatCard, PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
-import { Star, MessageSquare, AlertCircle, CheckCircle2, Bot, Clock, MapPin, ThumbsUp, Loader2, RotateCw, ArrowRight } from "lucide-react";
+import { Star, MessageSquare, AlertCircle, CheckCircle2, Clock, Send, MapPin, ThumbsUp, Loader2, RotateCw, ArrowRight } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from "recharts";
 import { useAuth } from "@/lib/auth";
 import { apiClient } from "@/lib/api";
+import { formatMetric, TOTALS_UNAVAILABLE, UNAVAILABLE, type Metric } from "@/lib/metrics";
+import { messageOf } from "@/hooks/use-load";
+import { LoadError } from "@/components/dashboard/LoadState";
 import { toast } from "sonner";
 
 interface AnalyticsData {
-  total_reviews: number;
-  average_rating: number;
-  pending_replies: number;
-  negative_reviews: number;
+  review_totals_available: boolean;
+  total_reviews: Metric;
+  average_rating: Metric;
+  pending_replies: Metric;
+  negative_reviews: Metric;
   replies_posted: number;
-  auto_replies: number;
+  replies_approved: Metric;
   whatsapp_pending: number;
   connected_locations: number;
   total_locations: number;
-  avg_response_time?: string;
-  rating_distribution: Array<{ rating: string; count: number }>;
-  reviews_trend: Array<{ week: string; reviews: number; replies: number }>;
+  rating_distribution: Array<{ rating: string; count: number }> | null;
+  reviews_trend: Array<{ week: string; reviews: Metric; replies: number }>;
   recent_activity: Array<{ who: string; what: string; where: string; when: string; tone: string }>;
   onboarding?: {
     connect_google: boolean;
@@ -38,17 +41,20 @@ export default function Overview() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(async (showToast = false) => {
     try {
       if (showToast) setRefreshing(true);
       const res = await apiClient<AnalyticsData>("/analytics/overview");
       setData(res);
+      setError(null);
       if (showToast) toast.success("Dashboard metrics refreshed!");
     } catch (err) {
       // Keep whatever is already on screen; the page must never crash on a failed
       // refresh, and the onboarding flags simply stay as last known.
-      console.error("Failed to load analytics overview:", err);
+      setError(messageOf(err));
+      if (showToast) toast.error(messageOf(err));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -71,13 +77,7 @@ export default function Overview() {
     return () => window.removeEventListener("focus", onFocus);
   }, [loadAnalytics]);
 
-  const totalReviews = data?.total_reviews ?? 0;
-  const avgRating = data?.average_rating ? data.average_rating.toFixed(2) : "5.0";
-  const pendingReplies = data?.pending_replies ?? 0;
-  const negativeReviews = data?.negative_reviews ?? 0;
-  const repliesPosted = data?.replies_posted ?? 0;
-  const autoReplies = data?.auto_replies ?? 0;
-  const whatsappPending = data?.whatsapp_pending ?? 0;
+  const totalsAvailable = data?.review_totals_available ?? false;
   const connectedLocs = data?.connected_locations ?? 0;
   const totalLocs = data?.total_locations ?? 0;
 
@@ -93,7 +93,7 @@ export default function Overview() {
     { label: "Connect Business Location", done: !!data?.onboarding?.connect_google, link: "/app/google" },
     { label: "Tune AI Reply Voice & Tone", done: !!data?.onboarding?.customize_ai, link: "/app/ai-replies" },
     { label: "Setup WhatsApp Notification Phone", done: !!data?.onboarding?.setup_whatsapp, link: "/app/whatsapp" },
-    { label: "Approve or Post First Review Reply", done: !!data?.onboarding?.first_reply, link: "/app/reviews" },
+    { label: "Approve First Review Reply", done: !!data?.onboarding?.first_reply, link: "/app/reviews" },
   ];
 
   const completedSteps = onboardingSteps.filter((s) => s.done).length;
@@ -103,7 +103,7 @@ export default function Overview() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
         <PageHeader
           title={`Good day, ${firstName}`}
-          subtitle="Here is your real-time review reputation and automated responses overview."
+          subtitle="Your reviews and replies at a glance."
         />
         <button
           onClick={() => loadAnalytics(true)}
@@ -119,42 +119,47 @@ export default function Overview() {
         <div className="flex items-center justify-center p-16 text-muted-foreground">
           <Loader2 className="size-6 animate-spin mr-2" /> Loading overview metrics...
         </div>
+      ) : !data ? (
+        <LoadError message={error ?? "Something went wrong."} onRetry={() => loadAnalytics()} />
       ) : (
         <>
+          {error && <p role="alert" className="mb-4 text-xs text-destructive">Could not refresh, so this may be out of date. {error}</p>}
           {/* Stat Cards with Direct Interactive Navigation */}
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div onClick={() => navigate("/app/reviews")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Total Reviews" value={totalReviews.toLocaleString()} trend="Live from DB" icon={Star} />
+              <StatCard label="Total Reviews" value={formatMetric(data?.total_reviews)} hint={totalsAvailable ? undefined : UNAVAILABLE} icon={Star} />
             </div>
             <div onClick={() => navigate("/app/reviews")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Average Rating" value={avgRating} hint={`across ${totalLocs} location${totalLocs === 1 ? '' : 's'}`} icon={ThumbsUp} />
+              <StatCard label="Average Rating" value={formatMetric(data?.average_rating, 2)} hint={totalsAvailable ? `across ${totalLocs} location${totalLocs === 1 ? '' : 's'}` : UNAVAILABLE} icon={ThumbsUp} />
             </div>
-            <div onClick={() => navigate("/app/reviews?status=new")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Pending Replies" value={pendingReplies.toString()} hint="click to review & approve" icon={Clock} />
+            <div onClick={() => navigate("/app/reviews?stage=WAITING,EDITING")} className="cursor-pointer transition hover:opacity-90">
+              <StatCard label="Pending Replies" value={formatMetric(data?.pending_replies)} hint={totalsAvailable ? "click to review & approve" : UNAVAILABLE} icon={Clock} />
             </div>
             <div onClick={() => navigate("/app/alerts")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Negative Reviews" value={negativeReviews.toString()} hint="urgent attention" icon={AlertCircle} />
+              <StatCard label="Negative Reviews" value={formatMetric(data?.negative_reviews)} hint={totalsAvailable ? "urgent attention" : UNAVAILABLE} icon={AlertCircle} />
             </div>
-            <div onClick={() => navigate("/app/reviews?status=replied")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Replies Posted" value={repliesPosted.toLocaleString()} trend={`${repliesPosted} handled`} icon={CheckCircle2} />
+            <div onClick={() => navigate("/app/reviews?stage=PUBLISHED,REPLIED_ON_GOOGLE")} className="cursor-pointer transition hover:opacity-90">
+              <StatCard label="Replies Posted" value={formatMetric(data?.replies_posted)} hint="published on Google by TickReply" icon={Send} />
             </div>
-            <div onClick={() => navigate("/app/ai-replies")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Auto-Replies" value={autoReplies.toString()} hint="AI-assisted" icon={Bot} />
+            <div onClick={() => navigate("/app/reviews")} className="cursor-pointer transition hover:opacity-90">
+              <StatCard label="Replies Approved" value={formatMetric(data?.replies_approved)} hint="approval alone publishes nothing" icon={CheckCircle2} />
             </div>
             <div onClick={() => navigate("/app/whatsapp")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="WhatsApp Alerts" value={whatsappPending.toString()} hint="notification queue" icon={MessageSquare} />
+              <StatCard label="WhatsApp Alerts" value={formatMetric(data?.whatsapp_pending)} hint="waiting for your answer" icon={MessageSquare} />
             </div>
             <div onClick={() => navigate("/app/locations")} className="cursor-pointer transition hover:opacity-90">
               <StatCard label="Locations" value={`${connectedLocs} / ${totalLocs}`} hint="manage outlets" icon={MapPin} />
             </div>
           </div>
 
+          {data && !totalsAvailable && <p className="text-xs text-muted-foreground mt-4">{TOTALS_UNAVAILABLE}</p>}
+
           <div className="grid lg:grid-cols-3 gap-4 mt-6">
             <div className="card-soft p-6 lg:col-span-2">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="font-serif text-xl">Reviews & Replies Trend</h3>
-                  <span className="text-xs text-muted-foreground">Volume distribution across recent periods</span>
+                  <h3 className="font-serif text-xl">{totalsAvailable ? "Reviews & Replies Posted" : "Replies Posted"}</h3>
+                  <span className="text-xs text-muted-foreground">Per week, last 6 weeks</span>
                 </div>
               </div>
               <ResponsiveContainer width="100%" height={260}>
@@ -171,16 +176,19 @@ export default function Overview() {
                   </defs>
                   <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="week" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                  <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                  <YAxis allowDecimals={false} stroke="hsl(var(--muted-foreground))" fontSize={12} />
                   <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
-                  <Area type="monotone" dataKey="reviews" stroke="hsl(var(--primary))" fill="url(#g1)" strokeWidth={2} name="Reviews" />
-                  <Area type="monotone" dataKey="replies" stroke="hsl(160 84% 39%)" fill="url(#g2)" strokeWidth={2} name="Replies" />
+                  {totalsAvailable && <Area type="monotone" dataKey="reviews" stroke="hsl(var(--primary))" fill="url(#g1)" strokeWidth={2} name="Reviews" />}
+                  <Area type="monotone" dataKey="replies" stroke="hsl(160 84% 39%)" fill="url(#g2)" strokeWidth={2} name="Replies posted" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
 
             <div className="card-soft p-6">
               <h3 className="font-serif text-xl mb-4">Rating distribution</h3>
+              {!data?.rating_distribution ? (
+                <p className="text-sm text-muted-foreground">{UNAVAILABLE}</p>
+              ) : (
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={distData} layout="vertical">
                   <XAxis type="number" hide />
@@ -193,6 +201,7 @@ export default function Overview() {
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
+              )}
             </div>
           </div>
 
@@ -205,7 +214,7 @@ export default function Overview() {
                 <ul className="space-y-3">
                   {activityList.map((a, i) => (
                     <li key={i} className="flex items-start gap-3 py-2 border-b border-border/50 last:border-0">
-                      <StatusBadge tone={a.tone as any}>{a.tone === "posted" ? "POSTED" : a.tone}</StatusBadge>
+                      <StatusBadge tone={a.tone}>{a.tone}</StatusBadge>
                       <div className="flex-1 text-sm">
                         <span className="font-medium">{a.who}</span> <span className="text-muted-foreground">{a.what}</span>
                         <div className="text-xs text-muted-foreground mt-0.5">{a.where} · {a.when}</div>
@@ -255,7 +264,7 @@ export default function Overview() {
 
               {completedSteps === onboardingSteps.length && (
                 <div className="mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 text-xs text-center font-medium">
-                  🎉 All onboarding tasks completed! Your account is running in full autopilot mode.
+                  🎉 All onboarding tasks completed! Your account is set up.
                 </div>
               )}
             </div>

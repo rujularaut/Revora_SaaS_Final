@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from tests.conftest import PASSWORD, signup_body
+from tests.conftest import PASSWORD, session_of, signup_body
 
 PHONE = "+919876500001"
 
@@ -134,7 +134,7 @@ def test_signup_login_and_me_still_work(api, make_user):
     make_user()
     response = login(api)
     assert response.status_code == 200
-    me = api("GET", "/auth/me", response.json()["access_token"]).json()
+    me = api("GET", "/auth/me", session_of(response)).json()
     assert (me["email"], me["role"], me["business_name"]) == ("owner@example.com", "user", "Test Business")
 
 
@@ -144,7 +144,10 @@ def test_signup_login_and_me_still_work(api, make_user):
 @pytest.mark.parametrize("header", ["Origin", "Referer", "Host", "X-Forwarded-Host"])
 def test_reset_link_ignores_request_headers(api, make_user, emails, header):
     make_user()
-    api("POST", "/auth/forgot-password", json={"email": "owner@example.com"}, headers={header: "http://evil.test"})
+    sent = api("POST", "/auth/forgot-password", json={"email": "owner@example.com"}, headers={header: "http://evil.test"})
+    if header == "Origin":  # Other websites may not even ask for it.
+        assert (sent.status_code, emails) == (403, [])
+        return
     assert len(emails) == 1
     assert emails[0]["reset_url"].startswith("http://frontend.test/#/reset-password?token=")
 

@@ -9,26 +9,26 @@ from app.models.user import User, UserRole
 
 async def ensure_development_admin(db: AsyncSession) -> None:
     """Create the local portal administrator once, without enabling this in production."""
-    if settings.ENVIRONMENT.lower() == "production":
+    if not settings.is_local:
         return
 
     email = settings.ADMIN_EMAIL.strip().lower()
+    if not email:
+        print("[CONFIG] No admin account created: set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env.")
+        return
     result = await db.execute(select(User).where(User.email == email))
     admin = result.scalar_one_or_none()
 
     if admin:
-        changed = False
         if admin.role != UserRole.ADMIN:
-            admin.role = UserRole.ADMIN
-            changed = True
-        if not admin.is_active:
+            # Anyone can sign up with this address, so an existing account is never promoted.
+            print("[WARNING] ADMIN_EMAIL belongs to an ordinary account. No admin account was created.")
+        elif not admin.is_active:
             admin.is_active = True
-            changed = True
-        if changed:
             await db.commit()
         return
 
-    if not email or not settings.ADMIN_PASSWORD:
+    if not settings.ADMIN_PASSWORD:
         print("[CONFIG] No admin account created: set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env.")
         return
 

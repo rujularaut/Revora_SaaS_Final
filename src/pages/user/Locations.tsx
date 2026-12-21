@@ -1,10 +1,13 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/dashboard/StatCard";
+import { LoadError } from "@/components/dashboard/LoadState";
 import { StatusBadge, autoTone } from "@/components/dashboard/StatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
+import { formatMetric, UNAVAILABLE, type Metric } from "@/lib/metrics";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 import { Plus, Link2, MapPin, MessageCircle, Settings2, BarChart3, Trash2, Loader2, ArrowRight } from "lucide-react";
 
@@ -14,18 +17,21 @@ interface LocationItem {
   address: string;
   city: string;
   country: string;
-  rating: number;
-  total_reviews: number;
-  pending_replies: number;
-  negative_reviews: number;
+  rating: Metric;
+  total_reviews: Metric;
+  pending_replies: Metric;
+  negative_reviews: Metric;
   auto_reply_mode: string;
   whatsapp: string | null;
   status: string;
+  /** False: paused, because the plan covers fewer locations. */
+  in_plan: boolean;
 }
 
 export default function Locations() {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [openAdd, setOpenAdd] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingLocation, setEditingLocation] = useState<LocationItem | null>(null);
@@ -45,8 +51,9 @@ export default function Locations() {
       setLoading(true);
       const data = await apiClient<LocationItem[]>("/locations");
       setLocations(data);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to load locations");
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -89,8 +96,8 @@ export default function Locations() {
         auto_reply_mode: "Safe",
         whatsapp: "",
       });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to add location.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -125,8 +132,8 @@ export default function Locations() {
       toast.success(`Location "${updated.name}" updated successfully!`);
       setEditingLocation(null);
       setForm({ name: "", address: "", city: "", country: "India", auto_reply_mode: "Safe", whatsapp: "" });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update location.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -139,8 +146,8 @@ export default function Locations() {
       await apiClient(`/locations/${id}`, { method: "DELETE" });
       setLocations((prev) => prev.filter((l) => l.id !== id));
       toast.success("Location deleted.");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to delete location.");
+    } catch (err) {
+      toast.error(messageOf(err));
     }
   };
 
@@ -148,7 +155,7 @@ export default function Locations() {
     <>
       <PageHeader
         title="Locations & Outlets"
-        subtitle="Manage your physical Google Business outlets, review syncing, and auto-reply rules."
+        subtitle="Your outlets, and how their reviews are handled."
         actions={
           <>
             <button
@@ -170,8 +177,10 @@ export default function Locations() {
       {loading ? (
         <div className="flex items-center justify-center p-16 text-muted-foreground gap-2">
           <Loader2 className="size-5 animate-spin" />
-          <span>Loading locations from database...</span>
+          <span>Loading locations...</span>
         </div>
+      ) : loadError ? (
+        <LoadError message={loadError} onRetry={fetchLocations} />
       ) : locations.length === 0 ? (
         <div className="card-soft p-12 text-center text-muted-foreground space-y-3">
           <MapPin className="size-8 mx-auto text-primary/40" />
@@ -198,15 +207,27 @@ export default function Locations() {
                       {l.address} · {l.city}, {l.country || "India"}
                     </p>
                   </div>
-                  <StatusBadge tone={autoTone(l.status)}>{l.status}</StatusBadge>
+                  <div className="flex gap-1.5">
+                    {l.in_plan === false && <StatusBadge tone="skipped">Paused</StatusBadge>}
+                    <StatusBadge tone={autoTone(l.status)}>{l.status}</StatusBadge>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-4 gap-3 py-4 border-y border-border/60">
-                  <Stat label="Rating" value={`${l.rating.toFixed(1)}★`} />
-                  <Stat label="Reviews" value={l.total_reviews} />
-                  <Stat label="Pending" value={l.pending_replies} />
-                  <Stat label="Negative" value={l.negative_reviews} isNegative />
+                  <Stat label="Rating" value={l.rating == null ? "—" : `${l.rating.toFixed(1)}★`} />
+                  <Stat label="Reviews" value={formatMetric(l.total_reviews)} />
+                  <Stat label="Pending" value={formatMetric(l.pending_replies)} />
+                  <Stat label="Negative" value={formatMetric(l.negative_reviews)} isNegative={!!l.negative_reviews} />
                 </div>
+                {l.in_plan === false && (
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    Your plan covers fewer locations. This one can be seen and deleted, but not used until you choose a larger plan or
+                    delete another location.
+                  </p>
+                )}
+                {l.total_reviews == null && (
+                  <p className="mt-2 text-[11px] text-muted-foreground">{UNAVAILABLE} for locations linked to Google.</p>
+                )}
               </div>
 
               <div className="mt-5 flex items-center justify-between text-xs pt-2">
@@ -312,14 +333,14 @@ export default function Locations() {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Auto-Reply Automation Mode</label>
+              <label className="text-xs font-semibold text-muted-foreground">Approval</label>
               <select
                 value={form.auto_reply_mode}
                 onChange={(e) => setForm({ ...form, auto_reply_mode: e.target.value })}
                 className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
               >
                 <option value="Safe">Safe Mode (Manual Approval Required)</option>
-                <option value="Auto">Auto Mode (Auto-reply to 4-5★ reviews)</option>
+                <option value="Auto">Auto: approve drafts for manually added 4-5★ reviews (nothing is published)</option>
               </select>
             </div>
 
@@ -409,14 +430,14 @@ export default function Locations() {
               </div>
             </div>
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Auto-Reply Mode</label>
+              <label className="text-xs font-semibold text-muted-foreground">Approval</label>
               <select
                 value={form.auto_reply_mode}
                 onChange={(e) => setForm({ ...form, auto_reply_mode: e.target.value })}
                 className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs"
               >
                 <option value="Safe">Safe Mode (Manual Approval Required)</option>
-                <option value="Auto">Auto Mode (Auto-reply to 4-5★ reviews)</option>
+                <option value="Auto">Auto: approve drafts for manually added 4-5★ reviews (nothing is published)</option>
               </select>
             </div>
             <div>
@@ -452,11 +473,11 @@ export default function Locations() {
   );
 }
 
-function Stat({ label, value, isNegative }: { label: string; value: any; isNegative?: boolean }) {
+function Stat({ label, value, isNegative }: { label: string; value: string; isNegative?: boolean }) {
   return (
     <div>
       <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">{label}</div>
-      <div className={`font-serif text-lg font-semibold tabular-nums mt-0.5 ${isNegative && value > 0 ? "text-destructive" : "text-foreground"}`}>
+      <div className={`font-serif text-lg font-semibold tabular-nums mt-0.5 ${isNegative ? "text-destructive" : "text-foreground"}`}>
         {value}
       </div>
     </div>

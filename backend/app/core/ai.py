@@ -133,7 +133,7 @@ async def generate_ai_reply(
                     "usage": {},
                 }
         except Exception as err:
-            logger.warning(f"OpenAI API call failed or timed out: {err}. Falling back to standard template engine.")
+            logger.warning("OpenAI request failed (%s). Using a standard template.", type(err).__name__)
     
     # Fallback when key is missing or call fails
     fallback = _get_fallback_reply(

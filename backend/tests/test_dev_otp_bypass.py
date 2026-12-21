@@ -6,7 +6,7 @@ import sys
 import httpx
 import pytest
 
-from tests.conftest import BACKEND, PASSWORD, signup_body
+from tests.conftest import BACKEND, PASSWORD, session_of, signup_body
 
 PHONE = "+919876500001"
 
@@ -53,7 +53,7 @@ def test_local_signup_creates_a_normal_account_and_session(local, configure, api
     configure()
     response = local(peer=peer, host=host)
     assert response.status_code == 201, response.text
-    assert api("GET", "/auth/me", response.json()["access_token"]).json()["email"] == "dev@example.com"
+    assert api("GET", "/auth/me", session_of(response)).json()["email"] == "dev@example.com"
     user = sql("SELECT role::text, hashed_password FROM users")[0]
     assert user["role"] == "USER" and user["hashed_password"].startswith("$2")
     assert len(sql("SELECT 1 FROM businesses")) == len(sql("SELECT 1 FROM locations")) == 1
@@ -93,7 +93,7 @@ def test_everything_else_still_requires_a_real_code(local, configure, api, twili
     real = twilio.last_code
     for guess in {"000000", "123456", "111111"} - {real}:
         assert local("/auth/verify-otp", json={"phone": PHONE, "otp": guess}).status_code == 400
-    token = local().json()["access_token"]
+    token = session_of(local())
     changed = api("PUT", "/auth/profile", token, json={"phone": "+14155550100"})
     assert (changed.status_code, changed.json()["code"]) == (400, "PHONE_NOT_VERIFIED")
 
@@ -154,7 +154,9 @@ def test_backend_does_not_start_with_the_flag_outside_development(environment):
         ENVIRONMENT=environment, DEV_OTP_BYPASS="true", FRONTEND_URL="https://app.example.com"
     )
     assert result.returncode != 0
-    assert "DEV_OTP_BYPASS is only allowed" in result.stderr
+    # "staging" is refused as such, whatever the flag says.
+    reason = "ENVIRONMENT must be" if environment == "staging" else "DEV_OTP_BYPASS is only allowed"
+    assert reason in result.stderr
 
 
 def test_flag_is_off_by_default_and_works_in_development(tmp_path):

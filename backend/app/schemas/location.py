@@ -1,14 +1,14 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 
 
 class LocationBase(BaseModel):
-    name: str
-    address: str
-    city: str
-    country: Optional[str] = "India"
-    auto_reply_mode: Optional[str] = "Safe"
-    whatsapp: Optional[str] = None
+    name: str = Field(max_length=255)
+    address: str = Field(max_length=500)
+    city: str = Field(max_length=100)
+    country: Optional[str] = Field(default="India", max_length=100)
+    auto_reply_mode: Optional[str] = Field(default="Safe", max_length=50)
+    whatsapp: Optional[str] = Field(default=None, max_length=50)
 
 
 class LocationCreate(LocationBase):
@@ -16,12 +16,12 @@ class LocationCreate(LocationBase):
 
 
 class LocationUpdate(BaseModel):
-    name: Optional[str] = None
-    address: Optional[str] = None
-    city: Optional[str] = None
-    country: Optional[str] = None
-    auto_reply_mode: Optional[str] = None
-    whatsapp: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=255)
+    address: Optional[str] = Field(default=None, max_length=500)
+    city: Optional[str] = Field(default=None, max_length=100)
+    country: Optional[str] = Field(default=None, max_length=100)
+    auto_reply_mode: Optional[str] = Field(default=None, max_length=50)
+    whatsapp: Optional[str] = Field(default=None, max_length=50)
 
 
 class LocationResponse(BaseModel):
@@ -30,13 +30,16 @@ class LocationResponse(BaseModel):
     address: str
     city: str
     country: str
-    rating: float
-    total_reviews: int
-    pending_replies: int
-    negative_reviews: int
+    # None: unavailable, see app/core/review_metrics.py. No rating also means no reviews.
+    rating: Optional[float] = None
+    total_reviews: Optional[int] = None
+    pending_replies: Optional[int] = None
+    negative_reviews: Optional[int] = None
     auto_reply_mode: str
     whatsapp: Optional[str] = None
     status: str
+    # False: paused, because the plan covers fewer locations than there are.
+    in_plan: bool = True
     business_id: int
 
     class Config:

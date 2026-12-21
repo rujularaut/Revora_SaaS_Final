@@ -4,6 +4,7 @@ import { MessageCircle, Send, Loader2, ShieldCheck, FileText } from "lucide-reac
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 
 export default function WhatsAppSettings() {
@@ -14,7 +15,6 @@ export default function WhatsAppSettings() {
   const [verifiedPhone, setVerifiedPhone] = useState({ phone: "", token: "" });
   const isNewNumber = phone.trim() !== "" && !isSamePhone(phone, user?.phone) && !isSamePhone(phone, savedPhone);
   const isVerified = verifiedPhone.token !== "" && isSamePhone(verifiedPhone.phone, phone);
-  const [frequency, setFrequency] = useState("Instant");
   const [channel, setChannel] = useState("WhatsApp");
   const [alertTemplate, setAlertTemplate] = useState(
     "🚨 TICKREPLY URGENT REVIEW ALERT 🚨\nLocation: {location}\nCustomer: {customer}\nRating: {rating}/5 stars\nReview: \"{review_text}\"\nSuggested AI Draft: {ai_reply}"
@@ -27,20 +27,19 @@ export default function WhatsAppSettings() {
     const fetchSettings = async () => {
       try {
         setLoading(true);
-        const data = await apiClient<any>("/settings/whatsapp");
+        const data = await apiClient<{ phone_number?: string; channel?: string; alert_template?: string }>("/settings/whatsapp");
         if (data) {
           if (data.phone_number) {
             setPhone(data.phone_number);
             setSavedPhone(data.phone_number);
           }
-          if (data.frequency) setFrequency(data.frequency);
           // SMS is no longer offered in this tab; ignore any previously saved
           // value so the channel control never renders with nothing selected.
           if (data.channel === "WhatsApp") setChannel(data.channel);
           if (data.alert_template) setAlertTemplate(data.alert_template);
         }
-      } catch (err: any) {
-        toast.error(err.message || "Failed to load WhatsApp settings");
+      } catch (err) {
+        toast.error(messageOf(err));
       } finally {
         setLoading(false);
       }
@@ -66,14 +65,13 @@ export default function WhatsAppSettings() {
           phone_number: phone,
           phone_verification_token: isNewNumber ? verifiedPhone.token : null,
           channel,
-          frequency,
           alert_template: alertTemplate,
         },
       });
       setSavedPhone(phone);
       toast.success("WhatsApp alert preferences & custom template saved!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save WhatsApp settings");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -87,7 +85,7 @@ export default function WhatsAppSettings() {
 
     setSendingTest(true);
     try {
-      const res = await apiClient<any>("/settings/whatsapp/test", {
+      const res = await apiClient<{ success: boolean; message: string }>("/settings/whatsapp/test", {
         method: "POST",
         data: {
           phone_number: phone,
@@ -102,8 +100,8 @@ export default function WhatsAppSettings() {
       // `success` means accepted by Twilio; anything else was not sent at all.
       if (res.success) toast.info(res.message);
       else toast.error(res.message);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to dispatch test message");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSendingTest(false);
     }
@@ -112,8 +110,8 @@ export default function WhatsAppSettings() {
   return (
     <>
       <PageHeader
-        title="WhatsApp Alerts & 1-Click YES"
-        subtitle="Receive instant notifications on WhatsApp with custom message templates and one-tap approval actions (YES / EDIT / SKIP)."
+        title="WhatsApp Alerts"
+        subtitle="Get a message when a negative review is added manually, and answer it with YES, EDIT or SKIP. Reviews imported from Google do not send alerts yet."
       />
 
       <div className="grid lg:grid-cols-2 gap-6">
@@ -157,19 +155,6 @@ export default function WhatsAppSettings() {
                 </button>
               ))}
             </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-muted-foreground">Dispatch Frequency</label>
-            <select
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
-            >
-              <option value="Instant">Instant (Alert within 30 seconds of customer review)</option>
-              <option value="Hourly digest">Hourly digest (Batch non-critical reviews)</option>
-              <option value="Daily digest">Daily digest (Morning summary at 9:00 AM)</option>
-            </select>
           </div>
 
           <div>
@@ -226,7 +211,7 @@ export default function WhatsAppSettings() {
                   </div>
                   <div>
                     <div className="font-bold text-zinc-900 dark:text-zinc-100 text-xs">TickReply AI Assistant</div>
-                    <div className="text-[10px] text-zinc-500">Official Business Bot</div>
+                    <div className="text-[10px] text-zinc-500">Example</div>
                   </div>
                 </div>
                 <span className="text-[10px] text-zinc-400">Just now</span>

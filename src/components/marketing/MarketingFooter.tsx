@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 export default function MarketingFooter() {
   return (
     <footer className="border-t border-border/60 mt-24">
-      <div className="container py-16 grid gap-10 md:grid-cols-4 text-sm">
+      <div className="container py-16 grid gap-10 md:grid-cols-3 text-sm">
         <div>
           <div className="flex items-center gap-2 mb-3">
             <span className="size-2.5 rounded-full bg-bloom" />
             <span className="font-semibold">TickReply AI</span>
           </div>
-          <p className="text-muted-foreground leading-relaxed">AI-powered Google review replies with WhatsApp approval, built for small businesses.</p>
+          <p className="text-muted-foreground leading-relaxed">AI drafts for your review replies, built for small businesses. You decide which replies to use.</p>
         </div>
         <div>
           <div className="eyebrow mb-3">Product</div>
@@ -23,16 +23,8 @@ export default function MarketingFooter() {
           <div className="eyebrow mb-3">Company</div>
           <ul className="space-y-2 text-foreground/70">
             <li><Link to="/about">About</Link></li>
-            <li><Link to="/contact">Contact</Link></li>
+            <li><Link to="/contact">Help</Link></li>
             <li><Link to="/admin/login">Admin</Link></li>
-          </ul>
-        </div>
-        <div>
-          <div className="eyebrow mb-3">Legal</div>
-          <ul className="space-y-2 text-foreground/70">
-            <li>Privacy</li>
-            <li>Terms</li>
-            <li>Security</li>
           </ul>
         </div>
       </div>

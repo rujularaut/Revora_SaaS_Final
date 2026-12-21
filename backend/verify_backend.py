@@ -2,7 +2,7 @@ import urllib.request
 import json
 
 def test_endpoints():
-    endpoints = ["/health", "/plans", "/coupons"]
+    endpoints = ["/health", "/auth/signup-status"]
     base_url = "http://127.0.0.1:8000/api/v1"
 
     for ep in endpoints:

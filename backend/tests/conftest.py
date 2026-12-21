@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import uuid
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 
 import asyncpg
@@ -25,16 +26,22 @@ os.environ.update({
     "DEV_OTP_BYPASS": "false",
     "DATABASE_URL": f"postgresql+asyncpg://{SERVER}/{DB_NAME}",
     "SECRET_KEY": "test-only-" + uuid.uuid4().hex,
-    "ADMIN_PASSWORD": "",
+    "ADMIN_EMAIL": "", "ADMIN_PASSWORD": "",
+    "CORS_ORIGINS": '["http://localhost:5173"]',
+    "EMAILS_FROM_EMAIL": "sender@example.com", "EMAILS_FROM_VERIFIED": "false",
     "FRONTEND_URL": "http://frontend.test",
     "SMTP_USER": "smtp-user", "SMTP_PASSWORD": "smtp-password", "GEMINI_API_KEY": "", "OPENAI_API_KEY": "",
-    "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "",
+    "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "", "RAZORPAY_WEBHOOK_SECRET": "",
     "TWILIO_ACCOUNT_SID": "AC-test-account", "TWILIO_AUTH_TOKEN": "test-auth-token",
     "TWILIO_WHATSAPP_NUMBER": "+15550000000", "TWILIO_MESSAGING_SERVICE_SID": "",
     "TWILIO_CONTENT_SID": "HX-review-alert", "TWILIO_OTP_CONTENT_SID": "",
     "GOOGLE_CLIENT_ID": "test-client-id", "GOOGLE_CLIENT_SECRET": "test-client-secret",
     "GOOGLE_TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
     "GOOGLE_REDIRECT_URI": "", "GOOGLE_OAUTH_TESTING_MODE": "true",
+    "GOOGLE_REVIEW_AGGREGATION_ALLOWED": "false", "GOOGLE_REVIEW_AI_ALLOWED": "false",
+    # On only here, against a simulated Google.
+    "GOOGLE_REVIEW_SYNC_ENABLED": "true", "PRICES_CONFIRMED": "false",
+    "TWILIO_WEBHOOK_VALIDATE": "true", "TWILIO_WEBHOOK_URL": "", "TERMS_URL": "", "PRIVACY_URL": "",
 })
 
 
@@ -62,6 +69,8 @@ def client():
         from app.main import app
 
         with TestClient(app) as test_client:
+            # Not a browser: every request says itself whose session it uses.
+            test_client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
             yield test_client
     finally:
         asyncio.run(_admin_sql(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)'))
@@ -83,7 +92,14 @@ def sql(client):
 
 @pytest.fixture(autouse=True)
 def clean(sql):
-    sql("TRUNCATE users, phone_verifications, rate_limit_counters RESTART IDENTITY CASCADE")
+    """An empty database with the three plans. The trial has room for many locations, because
+    most tests are not about limits; tests/test_billing.py sets the real ones."""
+    sql("TRUNCATE users, phone_verifications, rate_limit_counters, webhook_messages, plans, coupons, trial_claims, "
+        "payment_events RESTART IDENTITY CASCADE")
+    sql("INSERT INTO plans (id, name, slug, price_inr, price_usd, locations_limit, reviews_limit, features, is_active) VALUES "
+        "('1', 'Starter', 'starter', 1999, 29, 100, 100000, '[]', false), "
+        "('2', 'Growth', 'growth', 4999, 69, 5, 2500, '[]', true), "
+        "('3', 'Pro', 'scale', 9999, 139, 20, 10000, '[]', true)")
 
 
 class FakeTwilio:
@@ -131,6 +147,12 @@ def api(client):
 
 
 PASSWORD = "Original-pass-1"
+COOKIE = "tickreply_session"
+
+
+def session_of(response) -> str:
+    """The session that this response gave to the browser."""
+    return response.cookies[COOKIE]
 
 
 @pytest.fixture
@@ -159,5 +181,5 @@ def make_user(api, verify_phone):
         phone = f"+919876543{next(count)}"
         response = api("POST", "/auth/signup", json=signup_body(email, phone, verify_phone(phone)))
         assert response.status_code == 201, response.text
-        return response.json()["access_token"]
+        return session_of(response)
     return run

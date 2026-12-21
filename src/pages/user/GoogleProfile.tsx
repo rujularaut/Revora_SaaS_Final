@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { apiClient } from "@/lib/api";
 import type { GoogleAccount, GoogleLocation, GoogleStatus, LocationSummary } from "@/lib/contracts";
+import type { Subscription } from "@/lib/billing";
 import { takeGoogleOAuthResult } from "@/lib/googleOAuth";
 import { toast } from "sonner";
 import { AlertTriangle, Link2, Loader2, Plug, RefreshCw, ShieldCheck, Unlink, X } from "lucide-react";
@@ -239,6 +240,7 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
   const [account, setAccount] = useState("");
   const [googleLocations, setGoogleLocations] = useState<GoogleLocation[] | null>(null);
   const [ownLocations, setOwnLocations] = useState<LocationSummary[]>([]);
+  const [locationsLimit, setLocationsLimit] = useState<number | null>(null);
   const [targets, setTargets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
@@ -259,10 +261,13 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
     setAccount(name);
     setGoogleLocations(null);
     if (!name) return;
-    const [fromGoogle, own] = await Promise.all([
+    const [fromGoogle, own, subscription] = await Promise.all([
       apiClient<GoogleLocation[]>(`/google/locations?account=${encodeURIComponent(name)}`),
       apiClient<LocationSummary[]>("/locations"),
+      // Only decides what is offered here; the server checks the limit itself.
+      apiClient<Subscription>("/billing/subscription").catch(() => null),
     ]);
+    setLocationsLimit(subscription?.locations_limit ?? null);
     setGoogleLocations(fromGoogle);
     setOwnLocations(own);
   };
@@ -276,7 +281,7 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
 
   const link = (googleLocation: string) =>
     run(async () => {
-      const target = targets[googleLocation] ?? CREATE_NEW;
+      const target = targetOf(googleLocation);
       await apiClient("/google/links", {
         method: "POST",
         data: {
@@ -292,7 +297,16 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
 
   const linkedIds = new Set(status.links.map((l) => l.location_id));
   const linkedNames = new Set(status.links.map((l) => l.google_location));
-  const available = ownLocations.filter((l) => !linkedIds.has(l.id));
+  const available = ownLocations.filter((l) => !linkedIds.has(l.id) && l.in_plan !== false);
+  // Every account starts with one location, so on a small plan the first profile belongs to it.
+  const hasRoom = locationsLimit === null || ownLocations.length < locationsLimit;
+  const canLink = hasRoom || available.length > 0;
+
+  function targetOf(googleLocation: string) {
+    const chosen = targets[googleLocation];
+    if (chosen === CREATE_NEW ? hasRoom : available.some((l) => String(l.id) === chosen)) return chosen;
+    return hasRoom ? CREATE_NEW : String(available[0]?.id ?? "");
+  }
 
   return (
     <div className="card-soft p-8 mt-6">
@@ -328,6 +342,11 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
         </select>
       )}
 
+      {googleLocations && !canLink && (
+        <p className="mt-6 text-sm text-muted-foreground">
+          Your plan covers {locationsLimit} {locationsLimit === 1 ? "location" : "locations"}, all in use. Choose a larger plan under Billing to link more.
+        </p>
+      )}
       {googleLocations?.length === 0 && (
         <p className="mt-6 text-sm text-muted-foreground">This account has no locations.</p>
       )}
@@ -341,15 +360,15 @@ function LinkLocations({ status, onChanged }: { status: GoogleStatus; onChanged:
               </div>
               {linkedNames.has(g.name) ? (
                 <StatusBadge tone="connected">Linked</StatusBadge>
-              ) : (
+              ) : canLink && (
                 <div className="flex items-center gap-2">
                   <select
                     aria-label={`TickReply location for ${g.title}`}
-                    value={targets[g.name] ?? CREATE_NEW}
+                    value={targetOf(g.name)}
                     onChange={(e) => setTargets((prev) => ({ ...prev, [g.name]: e.target.value }))}
                     className="rounded-xl border border-input bg-background px-3 py-2 text-xs"
                   >
-                    <option value={CREATE_NEW}>Add as new location</option>
+                    {hasRoom && <option value={CREATE_NEW}>Add as new location</option>}
                     {available.map((l) => (
                       <option key={l.id} value={String(l.id)}>{l.name}</option>
                     ))}

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.conftest import PASSWORD, signup_body
+from tests.conftest import PASSWORD, session_of, signup_body
 
 NEW_PHONE = "+14155550100"
 
@@ -30,16 +30,16 @@ def test_password_reset_ends_existing_sessions(api, make_user, emails):
     body = {"token": request_reset(api, emails), "new_password": "Changed-pass-2"}
     assert api("POST", "/auth/reset-password", json=body).status_code == 200
     assert me(api, old).status_code == 401
-    assert me(api, login(api, password="Changed-pass-2").json()["access_token"]).status_code == 200
+    assert me(api, session_of(login(api, password="Changed-pass-2"))).status_code == 200
 
 
 def test_password_change_ends_other_sessions_only(api, make_user):
     current = make_user()
-    other = login(api).json()["access_token"]
+    other = session_of(login(api))
     response = api("PUT", "/auth/change-password", current,
                    json={"current_password": PASSWORD, "new_password": "Changed-pass-2"})
     assert me(api, other).status_code == me(api, current).status_code == 401
-    assert me(api, response.json()["access_token"]).status_code == 200
+    assert me(api, session_of(response)).status_code == 200
 
 
 def test_old_session_is_useless_after_the_database_is_recreated(api, make_user, sql):
@@ -115,7 +115,7 @@ def test_name_cannot_inject_content_into_the_email(monkeypatch, caplog, capsys):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def ehlo(self): pass
-        def starttls(self): pass
+        def starttls(self, context): assert context.verify_mode
         def login(self, *a): pass
         def sendmail(self, sender, to, message): sent.append(message)
 

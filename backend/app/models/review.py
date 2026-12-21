@@ -2,8 +2,9 @@ from datetime import datetime
 from typing import Optional, TYPE_CHECKING
 from sqlalchemy import (
     CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
-    UniqueConstraint,
+    UniqueConstraint, and_, func, not_, or_,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import TimeStampedModel
 
@@ -114,3 +115,68 @@ class Review(TimeStampedModel):
     whatsapp_alerts: Mapped[list["WhatsAppReviewAlert"]] = relationship(
         "WhatsAppReviewAlert", back_populates="review", cascade="all, delete-orphan"
     )
+
+    # Usable on a review and in a query, so that counts and lists always agree.
+
+    @hybrid_property
+    def received_at(self) -> datetime:
+        """When the customer wrote it. `created_at` is when we stored it: for a review imported
+        from Google that can be years later."""
+        return self.google_created_at or self.created_at
+
+    @received_at.inplace.expression
+    @classmethod
+    def _received_at(cls):
+        return func.coalesce(cls.google_created_at, cls.created_at)
+
+    @hybrid_property
+    def has_google_reply(self) -> bool:
+        """Google has a reply, whoever wrote it. One it still moderates counts, a rejected one does not."""
+        return self.google_reply_text is not None and self.google_reply_state != "REJECTED"
+
+    @has_google_reply.inplace.expression
+    @classmethod
+    def _has_google_reply(cls):
+        return and_(cls.google_reply_text.is_not(None), func.coalesce(cls.google_reply_state, "") != "REJECTED")
+
+    @property
+    def published_by_us(self) -> bool:
+        """TickReply published a reply, and Google confirmed it. Not an approval, not a reply that
+        was found on Google, and not one that Google still moderates or has rejected."""
+        return self.google_posting_status == "POSTED" and self.google_reply_state in (None, "APPROVED")
+
+    @property
+    def reply_stage(self) -> str:
+        """Where the reply is, in one word for every page. Only PUBLISHED and REPLIED_ON_GOOGLE
+        are public; an approval in TickReply publishes nothing."""
+        if self.published_by_us:
+            return "PUBLISHED"
+        if self.google_reply_state == "PENDING" or self.google_posting_status == "PENDING":
+            return "UNCONFIRMED"
+        if self.has_google_reply:
+            return "REPLIED_ON_GOOGLE"
+        if self.google_posting_status == "FAILED":
+            return "FAILED"
+        # A decision made here is newer than the rejection of a reply that was written on Google.
+        if self.google_reply_state == "REJECTED" and (
+            self.google_posting_status == "POSTED" or self.action_status == "WAITING"
+        ):
+            return "REJECTED"
+        return self.action_status or "WAITING"
+
+    @property
+    def shown_date(self) -> str:
+        """Manual reviews are stored with "Just now", which is only true for a moment."""
+        if self.review_date and self.review_date != "Just now":
+            return self.review_date
+        return f"{self.received_at.day} {self.received_at:%b %Y}"
+
+    @hybrid_property
+    def awaiting_reply(self) -> bool:
+        """Nobody decided about it in TickReply, and nobody replied on Google."""
+        return "Pending" in (self.user_action, self.reply_status) and not self.has_google_reply
+
+    @awaiting_reply.inplace.expression
+    @classmethod
+    def _awaiting_reply(cls):
+        return and_(or_(cls.user_action == "Pending", cls.reply_status == "Pending"), not_(cls.has_google_reply))

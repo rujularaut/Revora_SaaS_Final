@@ -20,6 +20,22 @@ class PhoneVerification(TimeStampedModel):
     proof_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
 
+class TrialClaim(Base):
+    """When the first trial of a phone number or email address ends. See app/core/trials.py."""
+    __tablename__ = "trial_claims"
+
+    identifier: Mapped[str] = mapped_column(String(64), primary_key=True)
+    trial_ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RevokedSession(Base):
+    """A session that was signed out before it expired. Kept until it would have expired."""
+    __tablename__ = "revoked_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)  # The token's "jti"
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+
+
 class RateLimitCounter(Base):
     """Fixed-window counter shared by all workers. Keys are hashed (no PII)."""
     __tablename__ = "rate_limit_counters"

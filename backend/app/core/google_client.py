@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 import httpx
-from jose import JWTError, jwt
+import jwt
 
 from app.core.config import settings
 
@@ -70,7 +70,7 @@ def require_configuration() -> None:
     if missing:
         logger.error("Google integration is not configured: missing %s", ", ".join(missing))
         raise GoogleError(
-            "GOOGLE_NOT_CONFIGURED", "Google connection is not available yet. Please contact support.", 503
+            "GOOGLE_NOT_CONFIGURED", "Google connection is not available yet.", 503
         )
 
 
@@ -124,7 +124,7 @@ async def _token_request(form: Dict[str, str]) -> Dict[str, Any]:
     if error in ("invalid_client", "unauthorized_client", "redirect_uri_mismatch"):
         # Our configuration is wrong; the user's grant may be perfectly fine.
         raise GoogleError(
-            "GOOGLE_NOT_CONFIGURED", "Google connection is misconfigured. Please contact support.", 503
+            "GOOGLE_NOT_CONFIGURED", "Google connection is not available right now. Please try again later.", 503
         )
     raise GoogleError("GOOGLE_UNAVAILABLE", "Google could not complete the request. Please try again.")
 
@@ -155,8 +155,8 @@ def identity_from(token_response: Dict[str, Any]) -> Tuple[str, Optional[str]]:
     """Return (subject, email). The ID token came straight from Google over TLS, so its
     signature needs no check (OpenID Connect Core 3.1.3.7), but audience and issuer do."""
     try:
-        claims = jwt.get_unverified_claims(str(token_response.get("id_token") or ""))
-    except JWTError:
+        claims = jwt.decode(str(token_response.get("id_token") or ""), options={"verify_signature": False})
+    except jwt.PyJWTError:
         claims = {}
     if (
         claims.get("aud") != settings.GOOGLE_CLIENT_ID.strip()

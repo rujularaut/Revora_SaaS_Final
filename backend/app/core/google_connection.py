@@ -181,7 +181,7 @@ async def _mark_needs_reconnect(db: AsyncSession, connection: GoogleConnection, 
         update(GoogleConnection)
         .where(
             GoogleConnection.id == connection.id,
-            GoogleConnection.refresh_token_encrypted == connection.refresh_token_encrypted,
+            GoogleConnection.connected_at == connection.connected_at,
         )
         .values(status=NEEDS_RECONNECT, status_reason=reason)
         .execution_options(synchronize_session=False)
@@ -212,7 +212,9 @@ async def refresh(db: AsyncSession, connection: GoogleConnection) -> str:
         update(GoogleConnection)
         .where(
             GoogleConnection.id == connection.id,
-            GoogleConnection.refresh_token_encrypted == connection.refresh_token_encrypted,
+            # Not replaced by a reconnect. The stored text itself also changes when the
+            # encryption key is rotated, and a new refresh token must not get lost then.
+            GoogleConnection.connected_at == connection.connected_at,
         )
         .values(**values)
         .execution_options(synchronize_session=False)

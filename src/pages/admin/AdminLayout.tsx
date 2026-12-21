@@ -1,5 +1,5 @@
 import { DashboardShell, NavItem, RoleGuard } from "@/components/dashboard/DashboardShell";
-import { LayoutDashboard, Users, Building2, MapPin, Star, CreditCard, Repeat, Tag, Bot, MessageSquare, ShieldCheck, Package, FileBarChart, LifeBuoy, Settings } from "lucide-react";
+import { LayoutDashboard, Users, Building2, MapPin, Star, CreditCard, Repeat, Tag, Bot, MessageSquare, ShieldCheck, Package, FileBarChart, LifeBuoy, ScrollText, Settings } from "lucide-react";
 
 const items: NavItem[] = [
   { to: "/admin", label: "Overview", icon: LayoutDashboard },
@@ -14,6 +14,7 @@ const items: NavItem[] = [
   { to: "/admin/plans", label: "Plans", icon: Package },
   { to: "/admin/reports", label: "Reports", icon: FileBarChart },
   { to: "/admin/support", label: "Support", icon: LifeBuoy },
+  { to: "/admin/audit-log", label: "Audit Log", icon: ScrollText },
   { to: "/admin/settings", label: "Settings", icon: Settings },
 ];
 

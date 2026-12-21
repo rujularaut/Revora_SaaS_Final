@@ -12,7 +12,10 @@ from app.models.business import Business
 from app.models.google import GoogleLocationLink
 from app.models.location import Location, LocationStatus
 from app.models.user import User
+from app.core.subscription import Entitlement, require_location, require_room_for_location
 from app.routers.auth import get_current_user
+from app.routers.plan_access import require_plan
+from app.schemas.ids import RowId
 from app.schemas.google import (
     GoogleAccountResponse,
     GoogleAuthorizationResponse,
@@ -47,6 +50,12 @@ def get_business(current_user: User = Depends(get_current_user)) -> Business:
     return current_user.businesses[0]
 
 
+async def limit_google(business: Business = Depends(get_business)) -> None:
+    """Google's quota is shared by all businesses. The status check is not limited here: it
+    asks Google at most every few minutes."""
+    await rate_limit.enforce(("google", str(business.id), 60, 600))
+
+
 def _address(location: Dict[str, Any]) -> Dict[str, str]:
     raw = location.get("storefrontAddress") or {}
     region = str(raw.get("regionCode") or "")
@@ -62,13 +71,13 @@ async def get_status(business: Business = Depends(get_business), db: AsyncSessio
     return await google_connection.status(db, business.id)
 
 
-@router.post("/oauth/start", response_model=GoogleAuthorizationResponse)
+@router.post("/oauth/start", response_model=GoogleAuthorizationResponse, dependencies=[Depends(require_plan), Depends(limit_google)])
 async def start_oauth(business: Business = Depends(get_business), db: AsyncSession = Depends(get_db)):
     """Begin connecting or reconnecting; the browser then opens the returned URL."""
     return {"authorization_url": await google_connection.start(db, business.user_id, business.id)}
 
 
-@router.post("/oauth/complete", response_model=GoogleStatusResponse)
+@router.post("/oauth/complete", response_model=GoogleStatusResponse, dependencies=[Depends(require_plan), Depends(limit_google)])
 async def complete_oauth(
     req: GoogleCompleteRequest,
     business: Business = Depends(get_business),
@@ -88,7 +97,7 @@ async def disconnect(business: Business = Depends(get_business), db: AsyncSessio
     return {"revoked_at_google": await google_connection.disconnect(db, business.id)}
 
 
-@router.get("/accounts", response_model=List[GoogleAccountResponse])
+@router.get("/accounts", response_model=List[GoogleAccountResponse], dependencies=[Depends(require_plan), Depends(limit_google)])
 async def list_accounts(business: Business = Depends(get_business), db: AsyncSession = Depends(get_db)):
     accounts = await google_connection.call(db, business.id, google_client.list_accounts)
     return [
@@ -98,7 +107,7 @@ async def list_accounts(business: Business = Depends(get_business), db: AsyncSes
     ]
 
 
-@router.get("/locations", response_model=List[GoogleLocationResponse])
+@router.get("/locations", response_model=List[GoogleLocationResponse], dependencies=[Depends(require_plan), Depends(limit_google)])
 async def list_google_locations(
     account: str = Query(pattern=google_client.ACCOUNT_NAME.pattern),
     business: Business = Depends(get_business),
@@ -126,11 +135,17 @@ async def list_google_locations(
     ]
 
 
-@router.post("/links", response_model=GoogleLinkResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/links",
+    response_model=GoogleLinkResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_plan), Depends(limit_google)],
+)
 async def link_location(
     req: GoogleLinkRequest,
     current_user: User = Depends(get_current_user),
     business: Business = Depends(get_business),
+    entitlement: Entitlement = Depends(require_plan),
     db: AsyncSession = Depends(get_db),
 ):
     """Link a Google location to an existing TickReply location, or create one for it."""
@@ -143,6 +158,7 @@ async def link_location(
         ).scalar_one_or_none()
         if not location:
             raise HTTPException(status_code=404, detail="Location not found")
+        await require_location(db, entitlement, business.id, location.id)
 
     before = await google_connection.get_connection(db, business.id)
     subject = before.google_subject if before else None
@@ -155,6 +171,8 @@ async def link_location(
         raise HTTPException(status_code=404, detail="That Google location was not found in this account.")
     title = str(google_location.get("title") or req.google_location)[:255]
 
+    if location is None:
+        await require_room_for_location(db, entitlement, business.id)
     # Locked, so a disconnect or account change cannot interleave with the new link.
     connection = await google_connection.get_connection(db, business.id, lock=True)
     if (
@@ -197,11 +215,15 @@ async def link_location(
 
 @router.post("/links/{location_id}/sync-reviews", response_model=GoogleReviewSyncResponse)
 async def sync_reviews(
-    location_id: int,
+    location_id: RowId,
     business: Business = Depends(get_business),
+    entitlement: Entitlement = Depends(require_plan),
     db: AsyncSession = Depends(get_db),
 ):
     """Copy this one location's reviews from Google. Answers when it is done."""
+    owned = select(Location.id).where(Location.id == location_id, Location.business_id == business.id)
+    if (await db.execute(owned)).first():  # Otherwise the answer comes from below, as if it did not exist
+        await require_location(db, entitlement, business.id, location_id)
     await db.commit()  # Do not hold a connection and an open transaction while Google answers
     # Google's quota is shared by all businesses.
     await rate_limit.enforce(("google-review-sync", str(business.id), 10, 600))
@@ -210,7 +232,7 @@ async def sync_reviews(
 
 @router.delete("/links/{location_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def unlink_location(
-    location_id: int,
+    location_id: RowId,
     business: Business = Depends(get_business),
     db: AsyncSession = Depends(get_db),
 ):

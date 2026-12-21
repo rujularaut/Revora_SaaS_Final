@@ -1,15 +1,19 @@
 import html
 import logging
 import smtplib
+import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formataddr
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 def is_email_configured() -> bool:
-    return bool((settings.SMTP_USER or "").strip() and (settings.SMTP_PASSWORD or "").strip())
+    return bool(
+        (settings.SMTP_USER or "").strip() and (settings.SMTP_PASSWORD or "").strip() and settings.email_sender
+    )
 
 
 def send_password_reset_email(
@@ -86,30 +90,32 @@ def send_password_reset_email(
     smtp_port = int(settings.SMTP_PORT or 587)
     smtp_user = (settings.SMTP_USER or "").strip()
     smtp_password = (settings.SMTP_PASSWORD or "").replace(" ", "").strip()
-    from_email = (settings.EMAILS_FROM_EMAIL or smtp_user or "no-reply@revora.ai").strip()
+    from_email = settings.email_sender
     from_name = settings.EMAILS_FROM_NAME or "TickReply AI"
 
-    if not smtp_user or not smtp_password:
-        logger.error("Password reset email not sent: SMTP_USER or SMTP_PASSWORD is not set.")
+    if not is_email_configured():
+        logger.error("Password reset email not sent: SMTP or its verified sender address is not configured.")
         return False
 
+    # Without a context Python would not check the server's certificate.
+    tls = ssl.create_default_context()
     try:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = f"{from_name} <{from_email}>"
+        msg["From"] = formataddr((from_name, from_email))
         msg["To"] = to_email
 
         msg.attach(MIMEText(plain_text, "plain"))
         msg.attach(MIMEText(html_body, "html"))
 
         if smtp_port == 465:
-            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15, context=tls) as server:
                 server.login(smtp_user, smtp_password)
                 server.sendmail(from_email, [to_email], msg.as_string())
         else:
             with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
                 server.ehlo()
-                server.starttls()
+                server.starttls(context=tls)
                 server.ehlo()
                 server.login(smtp_user, smtp_password)
                 server.sendmail(from_email, [to_email], msg.as_string())

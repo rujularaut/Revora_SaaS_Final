@@ -38,12 +38,14 @@ def is_valid_twilio_signature(
     except Exception:
         # Never log the token or the signature; a failure here is simply "not valid".
         return False
-    return hmac.compare_digest(expected, signature)
+    # As bytes: comparing text raises an error if the received header is not ASCII.
+    return hmac.compare_digest(expected.encode(), signature.encode("utf-8", "replace"))
 
 
 def should_validate_signature() -> bool:
-    """Validation is enforced unless explicitly disabled for local webhook testing."""
-    return bool(settings.TWILIO_WEBHOOK_VALIDATE)
+    """Always, except when disabled for local webhook testing. Startup already refuses that
+    setting on a server; checked again here."""
+    return bool(settings.TWILIO_WEBHOOK_VALIDATE) or not settings.is_local
 
 
 def get_validation_token() -> str:

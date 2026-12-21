@@ -279,7 +279,7 @@ async def main():
         api_invalid = await settings_router.send_test_whatsapp(test_request, owner, no_saved)
         check("test endpoint fails on provider errors", api_invalid["success"] is False)
         check("test endpoint reports the provider error status", api_invalid["status"] == "error")
-        check("test endpoint surfaces the provider detail", "21211" in (api_invalid["message"] or ""))
+        check("test endpoint does not expose the provider detail", "21211" not in str(api_invalid))
 
         rejected_request = settings_router.WhatsAppTestRequest(phone_number="+91 98xxx 12345")
         try:

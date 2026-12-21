@@ -3,14 +3,47 @@ import { Link, useNavigate, Navigate } from "react-router-dom";
 import { AuthShell, Field } from "@/components/auth/AuthShell";
 import { useAuth } from "@/lib/auth";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
-import { apiClient } from "@/lib/api";
+import { apiClient, ApiRequestError } from "@/lib/api";
+import { messageOf, useLoad } from "@/hooks/use-load";
+import { LoadState } from "@/components/dashboard/LoadState";
 import { toast } from "sonner";
 import { Loader2, Check, X, ShieldCheck, PhoneCall, CheckCircle2, MessageSquare } from "lucide-react";
 
 const categories = ["Restaurant", "Salon", "Clinic", "Gym", "Coaching Class", "Hotel", "Local Store", "Other"];
 
+/** Both addresses are missing in development, where nothing is published to agree to. */
+interface SignupStatus {
+  open: boolean;
+  terms_url: string | null;
+  privacy_url: string | null;
+}
+
 export default function Signup() {
-  const { signup, token, user } = useAuth();
+  const status = useLoad<SignupStatus>("/auth/signup-status");
+  if (status.data?.open) return <SignupForm termsUrl={status.data.terms_url} privacyUrl={status.data.privacy_url} />;
+  return (
+    <AuthShell
+      title={status.data ? "Signup is not open yet" : "Start your trial"}
+      subtitle={status.data ? "New accounts cannot be created at the moment." : ""}
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="text-foreground underline font-medium">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <LoadState load={status} loading="One moment...">
+        {() => null}
+      </LoadState>
+    </AuthShell>
+  );
+}
+
+function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacyUrl: string | null }) {
+  const hasDocuments = Boolean(termsUrl && privacyUrl);
+  const { signup, user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [agreedTerms, setAgreedTerms] = useState(false);
@@ -36,14 +69,6 @@ export default function Signup() {
     password: "",
     confirmPassword: "",
   });
-
-  // If already logged in, redirect properly once user profile is loaded
-  if (token && user) {
-    if (user.role === "admin") {
-      return <Navigate to="/admin" replace />;
-    }
-    return <Navigate to="/app" replace />;
-  }
 
   // Password strength calculation
   const passwordCriteria = useMemo(() => {
@@ -75,6 +100,14 @@ export default function Signup() {
     if (passwordScore === 4) return "Good";
     return "Strong";
   }, [passwordScore, form.password]);
+
+  // If already logged in, redirect properly once user profile is loaded
+  if (user) {
+    if (user.role === "admin") {
+      return <Navigate to="/admin" replace />;
+    }
+    return <Navigate to="/app" replace />;
+  }
 
   const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const selectedCountryName = e.target.value;
@@ -116,8 +149,8 @@ export default function Signup() {
       });
       setOtpSent(true);
       toast.info(res.message);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to send OTP. Please check your phone number.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSendingOtp(false);
     }
@@ -136,8 +169,8 @@ export default function Signup() {
       });
       setVerificationToken(res.phone_verification_token);
       toast.success("Phone number verified successfully! ✓");
-    } catch (err: any) {
-      toast.error(err.message || "Invalid OTP code. Please check and try again.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setVerifyingOtp(false);
     }
@@ -174,7 +207,7 @@ export default function Signup() {
       return;
     }
 
-    if (!agreedTerms) {
+    if (hasDocuments && !agreedTerms) {
       toast.error("Please agree to the Terms of Service and Privacy Policy.");
       return;
     }
@@ -187,6 +220,7 @@ export default function Signup() {
         password: form.password,
         phone: form.phone.trim(),
         phoneVerificationToken: verificationToken,
+        acceptedDocuments: hasDocuments && agreedTerms,
         skipPhoneVerification: skipOtp && !isVerified,
         country: form.country,
         businessName: form.businessName.trim(),
@@ -199,17 +233,17 @@ export default function Signup() {
           : "Account created without phone verification (development)."
       );
       navigate("/app");
-    } catch (err: any) {
-      if (err.code === "PHONE_NOT_VERIFIED") {
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.code === "PHONE_NOT_VERIFIED") {
         // The proof expires after 30 minutes: let the user request a new code.
         setVerificationToken("");
         setOtpSent(false);
         setOtpCode("");
       }
       toast.error(
-        skipOtp && !isVerified && err.status === 404
+        skipOtp && !isVerified && err instanceof ApiRequestError && err.status === 404
           ? "The backend does not allow skipping verification. Set DEV_OTP_BYPASS=true and restart it."
-          : err.message || "Failed to create account. Please try again."
+          : messageOf(err)
       );
     } finally {
       setLoading(false);
@@ -219,7 +253,7 @@ export default function Signup() {
   return (
     <AuthShell
       title="Start your trial"
-      subtitle="14 days free. Instant WhatsApp review alerts enabled."
+      subtitle="14 days free. No card needed."
       footer={
         <>
           Already have an account?{" "}
@@ -421,26 +455,27 @@ export default function Signup() {
         )}
 
         {/* Terms and Conditions checkbox */}
-        <div className="flex items-start gap-2.5 pt-1">
-          <input
-            type="checkbox"
-            id="terms"
-            checked={agreedTerms}
-            onChange={(e) => setAgreedTerms(e.target.checked)}
-            className="mt-1 size-4 rounded border-input text-primary focus:ring-ring"
-          />
-          <label htmlFor="terms" className="text-xs text-muted-foreground leading-snug cursor-pointer">
-            I agree to the{" "}
-            <a href="#/about" target="_blank" rel="noreferrer" className="text-foreground underline">
-              Terms of Service
-            </a>{" "}
-            and{" "}
-            <a href="#/about" target="_blank" rel="noreferrer" className="text-foreground underline">
-              Privacy Policy
-            </a>
-            .
-          </label>
-        </div>
+        {hasDocuments ? (
+          <div className="flex items-start gap-2.5 pt-1">
+            <input
+              type="checkbox"
+              id="terms"
+              checked={agreedTerms}
+              onChange={(e) => setAgreedTerms(e.target.checked)}
+              className="mt-1 size-4 rounded border-input text-primary focus:ring-ring"
+            />
+            <label htmlFor="terms" className="text-xs text-muted-foreground leading-snug cursor-pointer">
+              I agree to the{" "}
+              <a href={termsUrl!} target="_blank" rel="noopener noreferrer" className="text-foreground underline">Terms of Service</a>
+              {" "}and the{" "}
+              <a href={privacyUrl!} target="_blank" rel="noopener noreferrer" className="text-foreground underline">Privacy Policy</a>.
+            </label>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Development only: there are no Terms or Privacy Policy yet, so you are not agreeing to any.
+          </p>
+        )}
 
         <button
           type="submit"

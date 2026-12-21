@@ -1,8 +1,10 @@
+import ipaddress
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
+from email_validator import EmailNotValidError, validate_email
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 from pydantic import ValidationError, field_validator, model_validator
 
@@ -14,6 +16,33 @@ ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 PLACEHOLDER_PREFIX = "replace-with-"
 PUBLIC_SECRET_KEY_PREFIX = "revora_super_secret_jwt_key_development_only"
 PUBLIC_ADMIN_PASSWORD = "RevoraAdmin123!"
+
+
+#: Names that are reserved for examples and private networks, so no visitor can open them.
+UNREACHABLE_DOMAINS = {"example", "invalid", "test", "local", "localhost", "internal"}
+
+
+def is_public_https(value: Optional[str]) -> bool:
+    """An https address that a visitor could really open. Does not look at what is there."""
+    try:
+        url = urlsplit((value or "").strip())
+        host = (url.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    labels = host.split(".")
+    return (
+        url.scheme == "https"
+        and url.username is None
+        and len(labels) > 1
+        and all(labels)
+        and labels[-1] not in UNREACHABLE_DOMAINS
+        and labels[-2] != "example"
+    )
 
 
 class ConfigurationError(RuntimeError):
@@ -33,8 +62,8 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
 
-    # Development portal account. Without ADMIN_PASSWORD no administrator is seeded.
-    ADMIN_EMAIL: str = "admin@revora.ai"
+    # Development portal account. Without both of these no administrator is created.
+    ADMIN_EMAIL: str = ""
     ADMIN_PASSWORD: Optional[str] = None
 
     # Frontend URL for password reset links & email redirection
@@ -45,7 +74,10 @@ class Settings(BaseSettings):
     SMTP_PORT: int = 587
     SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
-    EMAILS_FROM_EMAIL: str = "no-reply@revora.ai"
+    # No default: an address nobody configured is an address nobody checked.
+    EMAILS_FROM_EMAIL: Optional[str] = None
+    # Set by a person, once the mail provider has verified that address. A program cannot tell.
+    EMAILS_FROM_VERIFIED: bool = False
     EMAILS_FROM_NAME: str = "TickReply AI"
 
     # TEMPORARY, local development only: see app/core/dev_otp_bypass.py.
@@ -54,12 +86,25 @@ class Settings(BaseSettings):
     # Google Business Profile connection (server-side only).
     GOOGLE_CLIENT_ID: Optional[str] = None
     GOOGLE_CLIENT_SECRET: Optional[str] = None
-    # Fernet key(s), comma separated: the first encrypts, all of them can decrypt.
+    # Fernet key(s), comma separated: the first encrypts, all of them can decrypt. To change
+    # the key see app/rotate_google_key.py.
     GOOGLE_TOKEN_ENCRYPTION_KEY: Optional[str] = None
     # Must match the Google Cloud Console exactly. Defaults to FRONTEND_URL plus "/".
     GOOGLE_REDIRECT_URI: Optional[str] = None
     # True while the OAuth consent screen is in "Testing": refresh tokens last 7 days.
     GOOGLE_OAUTH_TESTING_MODE: bool = True
+    # Totals, ratings and trends calculated from Google reviews: see app/core/review_metrics.py.
+    # Keep this false until Google has confirmed in writing that they are allowed.
+    GOOGLE_REVIEW_AGGREGATION_ALLOWED: bool = False
+    # Sending Google reviews to an AI provider to draft replies. Same condition.
+    GOOGLE_REVIEW_AI_ALLOWED: bool = False
+    # Copying reviews from Google. Off, and refused in production: the monthly allowance of a plan
+    # cannot be applied to them yet, because counting them needs Google's answer as well.
+    GOOGLE_REVIEW_SYNC_ENABLED: bool = False
+
+    # The published legal documents. Signup is closed outside development until both are set.
+    TERMS_URL: Optional[str] = None
+    PRIVACY_URL: Optional[str] = None
 
     # Plug-and-Play API Keys (Optional - dynamic fallbacks applied if omitted)
     OPENAI_API_KEY: Optional[str] = None
@@ -81,17 +126,24 @@ class Settings(BaseSettings):
     # Approved authentication template for signup codes; variable {{1}} is the code.
     TWILIO_OTP_CONTENT_SID: Optional[str] = None
     # Inbound WhatsApp webhook (YES / EDIT / SKIP approval flow).
-    # Validate the X-Twilio-Signature on the inbound webhook. Keep this true outside
-    # local development; set it to false only to drive the webhook from a local script.
+    # Validate the X-Twilio-Signature on the inbound webhook. False is refused unless
+    # ENVIRONMENT is explicitly development or test, to drive the webhook from a local script.
     TWILIO_WEBHOOK_VALIDATE: bool = True
+    # The exact address configured at Twilio, which is what Twilio signs. Needed behind a proxy
+    # that ends TLS, because the backend then sees another address.
+    TWILIO_WEBHOOK_URL: Optional[str] = None
     STRIPE_SECRET_KEY: Optional[str] = None
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
 
-    # Razorpay Payments (Phase 1 - INR checkout only).
+    # Razorpay payments, in INR only. The webhook secret is set in the Razorpay Dashboard for the
+    # address <API>/api/v1/billing/webhook; a payment is confirmed there if the browser is closed.
     # These credentials are server-side only: never expose KEY_SECRET / WEBHOOK_SECRET to the client.
     RAZORPAY_KEY_ID: Optional[str] = None
     RAZORPAY_KEY_SECRET: Optional[str] = None
     RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
+    # Prices and limits are provisional until the owner confirms them. Until then customers are
+    # told so, and nothing can be bought with live keys. Test mode works.
+    PRICES_CONFIRMED: bool = False
 
     # CORS
     CORS_ORIGINS: List[str] = [
@@ -108,6 +160,15 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,  # Never echo secrets in validation errors
     )
+
+    @field_validator("ENVIRONMENT")
+    @classmethod
+    def require_known_environment(cls, value: str) -> str:
+        # "prod" or "live" would otherwise silently switch every production check off.
+        value = value.strip().lower()
+        if value not in ("development", "test", "production"):
+            raise ValueError("must be development, test or production")
+        return value
 
     @field_validator("DATABASE_URL", "SECRET_KEY")
     @classmethod
@@ -138,6 +199,25 @@ class Settings(BaseSettings):
             raise ValueError("must start with http:// or https://")
         return value.strip()
 
+    @field_validator("ALGORITHM")
+    @classmethod
+    def require_signing_algorithm(cls, value: str) -> str:
+        # "none" would accept unsigned sessions; the others need a different kind of key.
+        if value not in ("HS256", "HS384", "HS512"):
+            raise ValueError("must be HS256, HS384 or HS512")
+        return value
+
+    @field_validator("EMAILS_FROM_EMAIL")
+    @classmethod
+    def require_email_address(cls, value: Optional[str]) -> Optional[str]:
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            return validate_email(value, check_deliverability=False).normalized
+        except EmailNotValidError:
+            raise ValueError("is not a usable email address") from None
+
     @field_validator("GOOGLE_TOKEN_ENCRYPTION_KEY")
     @classmethod
     def require_fernet_keys(cls, value: Optional[str]) -> Optional[str]:
@@ -153,6 +233,47 @@ class Settings(BaseSettings):
     def is_explicit_development(self) -> bool:
         """ENVIRONMENT was really set to development, not just left at its default."""
         return "ENVIRONMENT" in self.model_fields_set and self.ENVIRONMENT.lower() == "development"
+
+    @property
+    def is_local(self) -> bool:
+        """Explicitly not a public server. Forgetting ENVIRONMENT does not count."""
+        return "ENVIRONMENT" in self.model_fields_set and self.ENVIRONMENT.lower() in ("development", "test")
+
+    @property
+    def allowed_origins(self) -> List[str]:
+        """The websites that may use the API with a visitor's session. The default list only
+        contains addresses for development, so a server does not use it."""
+        origins = self.CORS_ORIGINS if self.is_local or "CORS_ORIGINS" in self.model_fields_set else []
+        url = urlsplit(self.FRONTEND_URL)
+        return list(dict.fromkeys([*(o.rstrip("/") for o in origins), f"{url.scheme}://{url.netloc}"]))
+
+    @property
+    def email_sender(self) -> Optional[str]:
+        """The address our emails come from, or None if none may be used. During development
+        that can be your own SMTP account; elsewhere it must be set and verified."""
+        if self.is_local:
+            return self.EMAILS_FROM_EMAIL or (self.SMTP_USER or "").strip() or None
+        return self.EMAILS_FROM_EMAIL if self.EMAILS_FROM_VERIFIED else None
+
+    @property
+    def legal_documents(self) -> Optional[dict]:
+        """The published Terms and Privacy Policy, or None unless both have a usable address."""
+        terms, privacy = (self.TERMS_URL or "").strip(), (self.PRIVACY_URL or "").strip()
+        if terms == privacy or not (is_public_https(terms) and is_public_https(privacy)):
+            return None
+        return {"terms_url": terms, "privacy_url": privacy}
+
+    @property
+    def signup_open(self) -> bool:
+        return self.is_local or self.legal_documents is not None
+
+    @model_validator(mode="after")
+    def refuse_unsigned_webhooks_on_servers(self):
+        if not self.TWILIO_WEBHOOK_VALIDATE and not self.is_local:
+            raise ValueError(
+                "TWILIO_WEBHOOK_VALIDATE=false is only allowed when ENVIRONMENT is explicitly set to development or test"
+            )
+        return self
 
     @model_validator(mode="after")
     def refuse_bypass_outside_development(self):
@@ -171,6 +292,22 @@ class Settings(BaseSettings):
             url = urlsplit(self.FRONTEND_URL)
             if url.scheme != "https" or url.hostname in (None, "localhost", "127.0.0.1"):
                 raise ValueError("FRONTEND_URL must be the public https:// address in production")
+            if len(self.SECRET_KEY) < 32:
+                raise ValueError("SECRET_KEY must have at least 32 characters in production")
+            for name in ("GOOGLE_REDIRECT_URI", "TWILIO_WEBHOOK_URL"):
+                if (getattr(self, name) or "").strip() and not is_public_https(getattr(self, name)):
+                    raise ValueError(f"{name} must be a public https:// address in production")
+            if "CORS_ORIGINS" in self.model_fields_set and not all(is_public_https(o) for o in self.CORS_ORIGINS):
+                raise ValueError("CORS_ORIGINS must only list public https:// addresses in production")
+            if self.GOOGLE_REVIEW_SYNC_ENABLED:
+                raise ValueError("GOOGLE_REVIEW_SYNC_ENABLED must stay false in production, see app/core/config.py")
+            if (self.RAZORPAY_KEY_ID or "").strip() and not (self.RAZORPAY_WEBHOOK_SECRET or "").strip():
+                raise ValueError("RAZORPAY_WEBHOOK_SECRET must be set before production takes payments")
+            if (self.SMTP_USER or "").strip() and (self.SMTP_PASSWORD or "").strip() and not self.email_sender:
+                raise ValueError(
+                    "EMAILS_FROM_EMAIL must be set to a sender address that your mail provider has verified, and "
+                    "EMAILS_FROM_VERIFIED to true, before production sends email"
+                )
         return self
 
     def unconfigured_integrations(self) -> List[str]:
@@ -179,10 +316,10 @@ class Settings(BaseSettings):
             "Google Business Profile": [
                 "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_TOKEN_ENCRYPTION_KEY",
             ],
-            "Password reset email": ["SMTP_USER", "SMTP_PASSWORD"],
+            "Password reset email": ["SMTP_USER", "SMTP_PASSWORD"] + ([] if self.is_local else ["EMAILS_FROM_EMAIL"]),
             "Gemini AI": ["GEMINI_API_KEY"],
             "Twilio WhatsApp (also required for signup codes)": ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"],
-            "Razorpay": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"],
+            "Razorpay": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
         }
 
         def is_blank(name: str) -> bool:
@@ -201,6 +338,8 @@ class Settings(BaseSettings):
             report.append(
                 "Signup codes outside WhatsApp's 24-hour window: missing TWILIO_OTP_CONTENT_SID"
             )
+        if not self.signup_open:
+            report.append("Public signup: TERMS_URL and PRIVACY_URL must be the two published https addresses")
         return report
 
 

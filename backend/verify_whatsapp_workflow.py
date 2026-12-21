@@ -20,7 +20,8 @@ Covered:
 import argparse
 import asyncio
 import logging
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -43,6 +44,7 @@ from app.models import (
     WhatsAppSettings,
     WhatsAppReviewAlert,
 )
+from app.core.subscription import get_entitlement
 from app.routers import reviews as reviews_router
 from app.routers import webhooks as webhooks_router
 
@@ -158,6 +160,8 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
         "builder": whatsapp_core._build_client,
         "sessionmaker": webhooks_router.AsyncSessionLocal,
         "send": webhooks_router.send_whatsapp_alert,
+        "url": settings.TWILIO_WEBHOOK_URL,
+        "limits": (webhooks_router.enforce, reviews_router.enforce_ai),
     }
 
     settings.TWILIO_ACCOUNT_SID = FAKE_SID
@@ -166,6 +170,12 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
     settings.TWILIO_CONTENT_SID = content_sid
     whatsapp_core._build_client = mock_twilio_transport()
     webhooks_router.AsyncSessionLocal = sessionmaker
+    settings.TWILIO_WEBHOOK_URL = None
+
+    async def no_limit(*_):
+        """The rate limiter needs the real database; pytest covers it."""
+
+    webhooks_router.enforce = reviews_router.enforce_ai = no_limit
 
     async def record_confirmation(recipient_phone: str, message_body: str, content_variables=None, content_sid=None):
         _confirmations.append({"recipient": recipient_phone, "body": message_body})
@@ -188,6 +198,8 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
         whatsapp_core._build_client = saved["builder"]
         webhooks_router.AsyncSessionLocal = saved["sessionmaker"]
         webhooks_router.send_whatsapp_alert = saved["send"]
+        settings.TWILIO_WEBHOOK_URL = saved["url"]
+        webhooks_router.enforce, reviews_router.enforce_ai = saved["limits"]
 
     return {"restore": restore}
 
@@ -197,6 +209,7 @@ def sign(form: Dict[str, str], url: str = WEBHOOK_URL, token: str = FAKE_TOKEN) 
 
 
 async def post_webhook(client: httpx.AsyncClient, form: Dict[str, str], *, valid: bool = True):
+    form = {"MessageSid": f"SM_{uuid.uuid4().hex}", **form}  # Twilio always sends one
     signature = sign(form) if valid else "not-a-real-signature"
     return await client.post(
         WEBHOOK_PATH,
@@ -211,6 +224,7 @@ async def seed(sessionmaker) -> Dict[str, Any]:
             hashed_password="not-a-real-hash",
             full_name="Ravi Owner",
             phone=RECIPIENT,
+            trial_ends_at=datetime.now(timezone.utc) + timedelta(days=1),
         )
         db.add(user)
         await db.flush()
@@ -261,7 +275,7 @@ async def amake_review(sessionmaker, location_id: int, business_id: int, text_va
         return review
 
 
-async def open_alert(sessionmaker, review_id: int, business_id: int) -> WhatsAppReviewAlert:
+async def open_alert(sessionmaker, review_id: int, business_id: int, sid: str = "SM0123456789") -> WhatsAppReviewAlert:
     """Create the OPEN alert row that ``create_review`` would create."""
     async with sessionmaker() as db:
         alert = WhatsAppReviewAlert(
@@ -269,7 +283,7 @@ async def open_alert(sessionmaker, review_id: int, business_id: int) -> WhatsApp
             business_id=business_id,
             recipient_phone=RECIPIENT,
             alert_state="OPEN",
-            twilio_message_sid="SM0123456789",
+            twilio_message_sid=sid,
             sent_at=datetime.now(timezone.utc),
         )
         db.add(alert)
@@ -328,7 +342,7 @@ async def test_outbound_alert(sessionmaker, business_id: int, location_id: int) 
                 rating=1,
                 text=REVIEW_TEXT,
             )
-            created = await reviews_router.create_review(req, user, db)
+            created = await reviews_router.create_review(req, user, await get_entitlement(db, user), db)
             review_id = created.id
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
@@ -497,24 +511,33 @@ async def test_edge_cases(client, sessionmaker, business_id: int, location_id: i
     approved = await load_review(sessionmaker, review.id)
     check("the signed YES was applied", approved.action_status == "APPROVED")
 
-    # Review association: two open alerts, one button press, only one review changes.
+    # Review association: two open alerts; the button acts on the alert it belongs to.
     first = await amake_review(sessionmaker, location_id, business_id, REVIEW_TEXT + " #first")
     second = await amake_review(sessionmaker, location_id, business_id, REVIEW_TEXT + " #second")
-    await open_alert(sessionmaker, first.id, business_id)
-    await open_alert(sessionmaker, second.id, business_id)
+    await open_alert(sessionmaker, first.id, business_id, "SM_FIRST")
+    await open_alert(sessionmaker, second.id, business_id, "SM_SECOND")
 
     await post_webhook(client, {
         "From": RECIPIENT, "To": f"whatsapp:{SENDER}", "ButtonPayload": "review_skip",
     })
+    undecided = [await load_review(sessionmaker, r.id) for r in (first, second)]
+    check("without a reference, nothing is guessed between two alerts",
+          all(r.action_status == "WAITING" for r in undecided))
+
+    await post_webhook(client, {
+        "From": RECIPIENT, "To": f"whatsapp:{SENDER}", "ButtonPayload": "review_skip",
+        "OriginalRepliedMessageSid": "SM_SECOND",
+    })
     acted = await load_review(sessionmaker, second.id)
     untouched = await load_review(sessionmaker, first.id)
-    check("the newest open alert is the one that gets the action",
+    check("the alert whose button was pressed gets the action",
           acted.action_status == "SKIPPED")
     check("the other review is untouched",
           untouched.action_status == "WAITING" and untouched.user_action == "Pending")
 
     replay = await post_webhook(client, {
         "From": RECIPIENT, "To": f"whatsapp:{SENDER}", "ButtonPayload": "review_yes",
+        "OriginalRepliedMessageSid": "SM_SECOND",
     })
     check("a replayed button press returns 200", replay.status_code == 200)
     replayed = await load_review(sessionmaker, second.id)
@@ -578,7 +601,7 @@ async def test_auto_mode_approval(sessionmaker, business_id: int, location_id: i
                 rating=5,
                 text=REVIEW_TEXT,
             )
-            created = await reviews_router.create_review(req, user, db)
+            created = await reviews_router.create_review(req, user, await get_entitlement(db, user), db)
             review_id = created.id
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
@@ -610,7 +633,7 @@ async def test_auto_mode_approval(sessionmaker, business_id: int, location_id: i
                 rating=2,
                 text=REVIEW_TEXT,
             )
-            low_created = await reviews_router.create_review(low_req, user, db)
+            low_created = await reviews_router.create_review(low_req, user, await get_entitlement(db, user), db)
             low_id = low_created.id
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved

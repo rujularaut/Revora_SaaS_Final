@@ -5,8 +5,13 @@ Provides a unified error format for all API responses:
     {"detail": "Human-readable message", "code": "MACHINE_READABLE_CODE"}
 """
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+
+
+def coded_error(status_code: int, code: str, detail: str) -> HTTPException:
+    """An error with a stable code for the frontend. app/main.py turns it into the answer."""
+    return HTTPException(status_code=status_code, detail={"detail": detail, "code": code})
 
 
 class RevoraException(Exception):

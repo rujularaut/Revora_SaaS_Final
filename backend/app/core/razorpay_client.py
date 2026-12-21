@@ -1,5 +1,5 @@
 """
-Revora SaaS - Razorpay integration helpers (Phase 1).
+Revora SaaS - Razorpay integration helpers.
 
 A thin, plug-and-play wrapper around the official Razorpay Python SDK so that no
 other module has to touch gateway credentials directly. It follows the same
@@ -10,16 +10,21 @@ conventions as `app.core.ai` / `app.core.whatsapp`:
   `RAZORPAY_NOT_CONFIGURED`) when the package or credentials are missing
 - secret material never leaves the server
 
-Phase 1 scope: one-time INR orders + checkout signature verification.
-Webhooks, refunds and recurring subscriptions are intentionally out of scope.
+One-time INR orders, checkout and webhook signatures, and looking up payments. Refunds are made
+in the Razorpay Dashboard; recurring subscriptions are not used.
 """
 
+import hashlib
+import hmac
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+#: Seconds to connect and to wait. The SDK itself would wait forever.
+TIMEOUT = (5, 20)
 
 
 class RazorpayError(Exception):
@@ -104,9 +109,9 @@ def create_razorpay_order(
     }
 
     try:
-        order = client.order.create(data=payload)
+        order = client.order.create(data=payload, timeout=TIMEOUT)
     except Exception as exc:
-        logger.error("Razorpay order creation failed: %s", exc)
+        logger.error("Razorpay order creation failed: %s", type(exc).__name__)
         raise RazorpayError(_sdk_error_message(exc)) from exc
 
     if not isinstance(order, dict) or not order.get("id"):
@@ -116,20 +121,60 @@ def create_razorpay_order(
 
 
 def fetch_razorpay_payment(payment_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Best-effort lookup of a payment so we can store the real method (card/upi/...).
-
-    Never raises: recording the payment method is informational and must not block
-    an otherwise successful verification.
-    """
+    """What Razorpay knows about a payment, or None if it could not be asked. None never means
+    that the payment is good."""
     if not payment_id or not is_razorpay_configured():
         return None
     try:
         client = get_razorpay_client()
-        return client.payment.fetch(payment_id)
+        payment = client.payment.fetch(payment_id, timeout=TIMEOUT)
+        return payment if isinstance(payment, dict) and payment.get("id") == payment_id else None
     except Exception as exc:
-        logger.warning("Could not fetch Razorpay payment %s: %s", payment_id, exc)
+        logger.warning("Could not fetch a Razorpay payment: %s", type(exc).__name__)
         return None
+
+
+def fetch_order_payments(order_id: str) -> List[Dict[str, Any]]:
+    """Every attempt to pay this order."""
+    client = get_razorpay_client()
+    try:
+        answer = client.order.payments(order_id, timeout=TIMEOUT)
+    except Exception as exc:
+        logger.error("Could not fetch the payments of an order: %s", type(exc).__name__)
+        raise RazorpayError("The payments could not be fetched.") from exc
+    items = answer.get("items") if isinstance(answer, dict) else None
+    if not isinstance(items, list):
+        raise RazorpayError("Razorpay returned an unexpected answer.")
+    return [item for item in items if isinstance(item, dict)]
+
+
+def fetch_payment_and_dispute(payment_id: str, dispute_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """What Razorpay knows now. Raises unless both answers are about what was asked."""
+    client = get_razorpay_client()
+    try:
+        payment = client.payment.fetch(payment_id, timeout=TIMEOUT)
+        dispute = client.dispute.fetch(dispute_id, timeout=TIMEOUT)
+    except Exception as exc:
+        logger.error("Could not fetch a dispute: %s", type(exc).__name__)
+        raise RazorpayError("The dispute could not be fetched.") from exc
+    if not (isinstance(payment, dict) and isinstance(dispute, dict) and payment.get("id") == payment_id
+            and dispute.get("id") == dispute_id and dispute.get("payment_id") == payment_id):
+        raise RazorpayError("Razorpay returned an unexpected answer.")
+    return payment, dispute
+
+
+def is_live_mode() -> bool:
+    return razorpay_credentials()[0].startswith("rzp_live_")
+
+
+def webhook_secret() -> str:
+    return (settings.RAZORPAY_WEBHOOK_SECRET or "").strip()
+
+
+def is_valid_webhook_signature(raw_body: bytes, signature: Optional[str], secret: str) -> bool:
+    """HMAC-SHA256 of the body exactly as it was received."""
+    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return bool(secret) and hmac.compare_digest(expected.encode(), (signature or "").encode())
 
 
 def verify_razorpay_signature(
@@ -164,7 +209,7 @@ def verify_razorpay_signature(
     except Exception as exc:
         if signature_error is not None and isinstance(exc, signature_error):
             return False
-        logger.error("Razorpay signature verification could not be completed: %s", exc)
+        logger.error("Razorpay signature verification could not be completed: %s", type(exc).__name__)
         raise RazorpayError(f"Could not verify the Razorpay signature: {exc}") from exc
 
 

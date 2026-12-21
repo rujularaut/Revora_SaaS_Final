@@ -25,6 +25,7 @@ class Location(TimeStampedModel):
     city: Mapped[str] = mapped_column(String(100), nullable=False)
     country: Mapped[str] = mapped_column(String(100), default="India", nullable=False)
 
+    # Not maintained and never shown: app/core/review_metrics.py calculates these.
     rating: Mapped[float] = mapped_column(Float, default=5.0, nullable=False)
     total_reviews: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pending_replies: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

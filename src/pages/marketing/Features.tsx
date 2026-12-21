@@ -1,21 +1,19 @@
-import { Bot, MessageSquare, Star, Languages, Bell, Layers, FileText, ShieldCheck, BarChart3, CreditCard, Tag, Building2, Wand2, MapPin, Settings2 } from "lucide-react";
+import { Bot, MessageSquare, Star, Languages, Bell, ShieldCheck, BarChart3, CreditCard, Tag, CheckCheck, MapPin, Settings2 } from "lucide-react";
 
+// Only what works today. What does not is listed below the grid.
 const features = [
-  { i: ShieldCheck, t: "Google Business OAuth", d: "Secure, password-less integration with Google." },
-  { i: Star, t: "Read & post Google reviews", d: "Two-way sync — reviews in, replies out." },
-  { i: Bot, t: "Gemini AI replies", d: "Context-aware drafts trained on your brand voice." },
-  { i: MessageSquare, t: "WhatsApp approvals", d: "YES · EDIT · SKIP from your phone." },
-  { i: Bell, t: "Negative review alerts", d: "Urgent push the moment a 1-2 star lands." },
-  { i: Wand2, t: "Auto-reply rules", d: "Safe, Balanced or Auto modes — your call." },
-  { i: MapPin, t: "Multi-location support", d: "Manage 1 or 100 outlets from one dashboard." },
-  { i: FileText, t: "Response templates", d: "Reusable replies for every scenario." },
+  { i: ShieldCheck, t: "Google Business connection", d: "Connect through Google's own sign-in. We never see your password. In limited testing for now." },
+  { i: Star, t: "Review inbox", d: "Search and filter your reviews, and see where each reply stands." },
+  { i: Bot, t: "AI reply drafts", d: "Suggestions that follow the tone and the instructions you set. For reviews you add yourself, not for Google reviews yet." },
+  { i: MessageSquare, t: "WhatsApp approvals", d: "Answer an alert with YES, EDIT or SKIP from your phone." },
+  { i: Bell, t: "Negative reviews", d: "Reviews with 1 or 2 stars in one list, with a WhatsApp alert for those you add yourself." },
+  { i: CheckCheck, t: "Automatic approval", d: "Optional for each location, for manually added reviews with 4 or 5 stars." },
+  { i: MapPin, t: "Multiple locations", d: "Manage your outlets from one dashboard." },
   { i: Settings2, t: "Tone selection", d: "Warm, formal, premium, apologetic and more." },
-  { i: Languages, t: "Multi-language", d: "English, auto-detect." },
-  { i: BarChart3, t: "Analytics & reports", d: "Weekly and monthly performance digest." },
-  { i: CreditCard, t: "Subscription billing", d: "Razorpay with invoices." },
-  { i: Tag, t: "Offers & coupons", d: "Apply promotional codes at checkout." },
-  { i: Building2, t: "Admin dashboards", d: "Founder view of users, revenue and AI cost." },
-  { i: Layers, t: "Templates marketplace", d: "System + custom + AI-enhanced templates." },
+  { i: Languages, t: "Languages", d: "Reply in English or in the language of the review." },
+  { i: BarChart3, t: "Analytics", d: "See the replies and locations of your business at a glance." },
+  { i: CreditCard, t: "Billing", d: "Pay per month or per year through Razorpay, with receipts." },
+  { i: Tag, t: "Coupons", d: "Apply promotional codes at checkout." },
 ];
 
 export default function Features() {
@@ -23,7 +21,7 @@ export default function Features() {
     <section className="container py-24">
       <div className="text-center max-w-2xl mx-auto mb-16">
         <span className="eyebrow">Capabilities</span>
-        <h1 className="editorial-h1 mt-3">Everything you need to <span className="italic">cultivate</span> reputation</h1>
+        <h1 className="editorial-h1 mt-3">What TickReply <span className="italic">does</span> for your reviews</h1>
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 max-w-6xl mx-auto">
         {features.map((f, i) => (
@@ -34,6 +32,9 @@ export default function Features() {
           </div>
         ))}
       </div>
+      <p className="max-w-2xl mx-auto mt-12 text-center text-sm text-muted-foreground">
+        Not available yet: publishing replies on Google from TickReply, WhatsApp alerts for reviews imported from Google, and scheduled reports.
+      </p>
     </section>
   );
 }

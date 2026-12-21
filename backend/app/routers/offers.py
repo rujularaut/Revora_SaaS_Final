@@ -5,8 +5,10 @@ from sqlalchemy import select
 
 from app.core.database import get_db
 from app.routers.auth import get_current_user
+from app.routers.plan_access import require_plan
 from app.models.user import User
 from app.models.offer import Offer
+from app.schemas.ids import RowId
 from app.schemas.offer import OfferCreate, OfferUpdate, OfferResponse
 
 router = APIRouter(prefix="/offers", tags=["Offers & Promotions"])
@@ -29,7 +31,7 @@ async def list_offers(
     return res.scalars().all()
 
 
-@router.post("", response_model=OfferResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=OfferResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_plan)])
 async def create_offer(
     req: OfferCreate,
     current_user: User = Depends(get_current_user),
@@ -60,7 +62,7 @@ async def create_offer(
 
 @router.put("/{offer_id}", response_model=OfferResponse)
 async def update_offer(
-    offer_id: int,
+    offer_id: RowId,
     req: OfferUpdate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -101,7 +103,7 @@ async def update_offer(
 
 @router.patch("/{offer_id}/toggle", response_model=OfferResponse)
 async def toggle_offer_status(
-    offer_id: int,
+    offer_id: RowId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -127,7 +129,7 @@ async def toggle_offer_status(
 
 @router.delete("/{offer_id}")
 async def delete_offer(
-    offer_id: int,
+    offer_id: RowId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

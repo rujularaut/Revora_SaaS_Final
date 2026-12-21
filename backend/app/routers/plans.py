@@ -1,61 +1,28 @@
 from typing import List
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.database import get_db
+from app.core.plans import TRIAL_PLAN, ensure_plans_exist
+from app.core.subscription import confirmed_payments, may_renew_starter
 from app.models.admin import Plan
+from app.models.user import User
+from app.routers.auth import get_current_user
 from app.schemas.admin import PlanResponse
 
 router = APIRouter(prefix="/plans", tags=["Plans"])
 
 
-async def ensure_plans_exist(db: AsyncSession):
-    res = await db.execute(select(Plan))
-    existing = res.scalars().all()
-    if not existing:
-        defaults = [
-            Plan(
-                name="Starter",
-                slug="starter",
-                price_inr=1999,
-                price_usd=29,
-                locations_limit=1,
-                reviews_limit=500,
-                features=["1 Google Location", "AI Draft & Approvals", "WhatsApp Notification", "Standard Response Speed"],
-                is_active=True,
-            ),
-            Plan(
-                name="Growth",
-                slug="growth",
-                price_inr=4999,
-                price_usd=69,
-                locations_limit=5,
-                reviews_limit=2500,
-                features=["Up to 5 Locations", "Instant WhatsApp 1-Click YES", "Auto-Pilot for 5★ Reviews", "Priority Tone Tuning"],
-                is_active=True,
-            ),
-            Plan(
-                name="Pro",
-                slug="scale",
-                price_inr=9999,
-                price_usd=139,
-                locations_limit=20,
-                reviews_limit=10000,
-                features=["Unlimited Locations", "Dedicated AI Model Fine-Tuning", "Multi-Manager WhatsApp routing", "Dedicated Account Manager"],
-                is_active=True,
-            ),
-        ]
-        db.add_all(defaults)
-        await db.commit()
-
-
 @router.get("", response_model=List[PlanResponse])
-async def list_public_plans(db: AsyncSession = Depends(get_db)):
+async def list_plans(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """
-    Get all active subscription plans (accessible to all authenticated users).
+    The plans that this customer can buy, the cheapest first: those that are sold, and Starter for
+    those who already have it. Only for signed-in users while prices are provisional.
     """
     await ensure_plans_exist(db)
-    result = await db.execute(select(Plan).where(Plan.is_active == True))
-    plans = result.scalars().all()
+    for_sale = Plan.is_active.is_(True)
+    if may_renew_starter(await confirmed_payments(db, [current_user.id])):
+        for_sale = or_(for_sale, Plan.slug == TRIAL_PLAN)
+    plans = (await db.execute(select(Plan).where(for_sale).order_by(Plan.price_inr))).scalars().all()
     return plans

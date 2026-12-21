@@ -14,17 +14,19 @@ NOW = datetime.now(timezone.utc)
 
 
 class Listing(ReviewsAtGoogle):
-    """Adds the total count, and answers that replace a page."""
+    """Adds the total count, and answers that replace a page (`once`: one time each)."""
 
     def __init__(self, fake):
         super().__init__(fake)
-        self.total, self.answers = None, {}
+        self.total, self.answers, self.once = None, {}, {}
 
     def handle(self, request):
         answer = super().handle(request)
         if request.url.host != "mybusiness.googleapis.com" or answer.status_code != 200:
             return answer
         token = request.url.params.get("pageToken", "")
+        if self.once.get(token):
+            return self.once[token].pop(0)
         if token in self.answers:
             if isinstance(self.answers[token], Exception):
                 raise self.answers[token]
@@ -101,7 +103,7 @@ def test_every_google_field_is_stored(sync, at_google, stored):
     row = stored()["r1"]
     expected = {
         "google_location_name": G1, "rating": 2, "text": HINDI, "reviewer_name": "asha rao", "avatar_initials": "AR",
-        "review_date": "2 Jan 2026", "sentiment": "Negative", "sentiment_source": "rating",
+        "review_date": "2 Jan 2026", "sentiment": "Not assessed", "sentiment_source": None,
         "google_created_at": datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc),
         "google_updated_at": datetime(2026, 2, 3, 4, 5, 6, tzinfo=timezone.utc),
         "google_reply_text": "Thanks 🙏", "google_reply_updated_at": datetime(2026, 2, 4, tzinfo=timezone.utc),
@@ -168,7 +170,7 @@ def test_changes_on_google_are_taken_over(sync, at_google, stored):
     assert counts(sync()) == (2, 0, 1, 1, 0)
     rows = stored()
     assert {k: v["id"] for k, v in rows.items()} == ids
-    assert (rows["r1"]["rating"], rows["r1"]["text"], rows["r1"]["sentiment"]) == (1, "Terrible", "Negative")
+    assert (rows["r1"]["rating"], rows["r1"]["text"], rows["r1"]["sentiment"]) == (1, "Terrible", "Not assessed")
     assert (rows["r1"]["google_reply_text"], rows["r1"]["reply_status"]) == (None, "Waiting")
 
 
@@ -290,6 +292,35 @@ def test_review_added_while_reading_is_not_a_failure(sync, at_google, stored):
     at_google.pages = {"": ([review("r1")], "p2"), "p2": ([review("r2")], "")}
     at_google.answers["p2"] = httpx.Response(200, json={"totalReviewCount": 3, "reviews": [review("r2")]})
     assert counts(sync()) == (2, 2, 0, 0, 0)
+
+
+def page_of(*reviews, total, token=""):
+    return httpx.Response(200, json={"reviews": list(reviews), "totalReviewCount": total, "nextPageToken": token})
+
+
+def test_reviews_missing_from_a_later_page_are_read_again(sync, at_google, stored):
+    """Google: "some reviews may be missing from page 2 onwards" (known issue of 2026-06-17)."""
+    at_google.pages = {"": ([review("r1")], "p2"), "p2": ([review("r2"), review("r3")], "")}
+    at_google.once["p2"] = [page_of(review("r3"), total=3)]
+    assert counts(sync()) == (3, 3, 0, 0, 0)
+    assert set(stored()) == {"r1", "r2", "r3"} and len(at_google.calls) == 4
+
+
+def test_review_removed_while_reading_does_not_hide_another(sync, at_google, stored):
+    """r1 is removed after page 1 was read, so r3 moves up to page 1 and page 2 is empty. Two
+    reviews were read and two exist, but they are not the same two."""
+    at_google.pages = {"": ([review("r2"), review("r3")], ""), "p2": ([], "")}
+    at_google.once[""] = [page_of(review("r1"), review("r2"), total=3, token="p2")]
+    at_google.once["p2"] = [page_of(total=2)]
+    assert sync()["total"] == 2
+    assert set(stored()) == {"r2", "r3"}
+
+
+def test_listing_that_never_settles_stores_nothing(sync, at_google, stored, state):
+    at_google.answers[""] = page_of(review("r1"), review("r2"), total=3, token="p2")
+    at_google.answers["p2"] = page_of(total=2)
+    assert sync(502)["code"] == state()["sync_error"] == "GOOGLE_INCOMPLETE"
+    assert stored() == {} and len(at_google.calls) == 2 * google_review_sync.LISTING_ATTEMPTS
 
 
 def test_revoked_access(api, linked, sync, google, state, stored):  # noqa: F811
@@ -416,6 +447,108 @@ def test_unlinked_while_reading(sync, while_reading, stored):
     assert stored() == {}
 
 
+async def someone_is_blocked():
+    """Wait until a statement in this database waits for a lock."""
+    from sqlalchemy import text
+    from app.core.database import engine
+    async with asyncio.timeout(10):
+        while True:
+            async with engine.begin() as connection:
+                if (await connection.execute(text(
+                        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                ))).first():
+                    return
+            await asyncio.sleep(0.02)
+
+
+def test_location_deleted_while_storing_is_no_deadlock(client, linked, sync, stored, sql):  # noqa: F811
+    from sqlalchemy import text
+    from app.core.database import engine
+    target = sql("SELECT business_id b, location_id l FROM google_location_links")[0]
+
+    async def main():
+        async with engine.connect() as deleting:
+            await deleting.execute(text("SELECT 1 FROM locations WHERE id = :l FOR UPDATE"), {"l": target["l"]})
+            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"]))
+            await someone_is_blocked()
+            await deleting.execute(text("DELETE FROM locations WHERE id = :l"), {"l": target["l"]})
+            await deleting.commit()
+            with pytest.raises(GoogleError) as caught:
+                await task
+            assert caught.value.code == "GOOGLE_LINK_CHANGED"
+
+    client.portal.call(main)
+    assert stored() == {} and sql("SELECT 1 FROM google_location_links") == []
+
+
+def test_deleting_a_location_locks_it_before_its_reviews(client, api, linked, sync, sql):  # noqa: F811
+    """The same order as storing: otherwise each could wait for the other."""
+    from concurrent.futures import ThreadPoolExecutor
+    from sqlalchemy import text
+    from app.core.database import engine
+    sync()
+    location_id = sql("SELECT location_id l FROM google_location_links")[0]["l"]
+
+    async def begin():
+        connection = await engine.connect()
+        await connection.execute(text("SELECT 1 FROM locations FOR KEY SHARE"))
+        return connection
+
+    async def reviews_are_free(connection):
+        await someone_is_blocked()
+        try:
+            return len((await connection.execute(text("SELECT id FROM reviews FOR UPDATE NOWAIT"))).all())
+        finally:
+            await connection.rollback()
+            await connection.close()
+
+    storing = client.portal.call(begin)
+    with ThreadPoolExecutor(1) as pool:
+        deletion = pool.submit(api, "DELETE", f"/locations/{location_id}", linked)
+        assert client.portal.call(reviews_are_free, storing) == 3
+        assert deletion.result(20).status_code == 204
+    assert sql("SELECT 1 FROM reviews") == []
+
+
+def test_reviews_are_locked_in_the_order_of_their_ids(client, sync, at_google, sql):
+    """Like bulk actions, which update by id: otherwise each could wait for the other."""
+    from sqlalchemy import text
+    from app.core.database import engine
+    # The oldest gets the lowest id, so that Google's ids are in the opposite order.
+    at_google.only(*(review(f"r{4 - i}", createTime=f"202{i}-01-01T00:00:00Z") for i in (1, 2, 3)))
+    sync()
+    target = sql("SELECT business_id b, location_id l FROM google_location_links")[0]
+    ids = sorted(r["id"] for r in sql("SELECT id FROM reviews"))
+    # Last in the table and in the index by date, so that only sorting puts it first.
+    sql("UPDATE reviews SET google_created_at = now() WHERE id = :i", i=ids[0])
+
+    async def main():
+        async with engine.connect() as acting:
+            await acting.execute(text("SELECT 1 FROM reviews WHERE id = :i FOR UPDATE"), {"i": ids[0]})
+            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"]))
+            await someone_is_blocked()
+            await acting.execute(text("SELECT 1 FROM reviews WHERE id = :i FOR UPDATE NOWAIT"), {"i": ids[-1]})
+            await acting.commit()
+            return await task
+
+    assert client.portal.call(main).total == 3
+
+
+def test_decision_made_while_reading_survives(sync, while_reading, stored, at_google):
+    sync()
+    at_google.only(review("r1", reviewReply={"comment": "Written on Google"}), review("r2"), review("r3"))
+
+    async def approve(link_):
+        await execute("UPDATE reviews SET user_action = 'YES', reply_status = 'Approved', action_status = 'APPROVED', "
+                      "final_reply_text = 'mine' WHERE google_review_id = 'r1'")
+
+    while_reading(approve)
+    sync()
+    row = stored()["r1"]
+    assert (row["user_action"], row["reply_status"], row["final_reply_text"], row["google_reply_text"]) == \
+        ("YES", "Approved", "mine", "Written on Google")
+
+
 # --- Who may do what ------------------------------------------------------------------------
 
 
@@ -450,6 +583,7 @@ def test_two_businesses_keep_their_own_copies(api, sync, connect, make_user, sql
     other = make_user("other@example.com")
     connect(other)
     location_id = link(api, other).json()["location_id"]
+    sql("UPDATE google_location_links SET created_at = '2000-01-01'")
     assert sync(token=other, location_id=location_id)["created"] == 3
     assert [r["n"] for r in sql("SELECT count(*) n FROM reviews GROUP BY business_id")] == [3, 3]
 

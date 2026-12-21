@@ -44,7 +44,7 @@ class ReviewResponse(BaseModel):
     rating: int
     text: str
     review_date: str
-    sentiment: str
+    sentiment: Optional[str]  # None: not available for Google reviews
     ai_draft: str
     user_action: UserAction
     reply_status: ReplyStatus
@@ -66,6 +66,9 @@ class ReviewResponse(BaseModel):
     action_status: ActionStatus = "WAITING"
     google_posting_status: GooglePostingStatus = "NOT_CONNECTED"
     edited_reply: Optional[str] = None
+    from_google: bool = False
+    reply_stage: str = "WAITING"  # Review.reply_stage
+    google_reply_text: Optional[str] = None  # The reply found on Google, whoever wrote it
 
     class Config:
         from_attributes = True

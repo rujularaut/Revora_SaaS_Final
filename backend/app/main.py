@@ -1,9 +1,11 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, status
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
+from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, require_current_schema
 import app.models  # Ensures all model tables are registered
@@ -16,7 +18,6 @@ from app.routers import (
     analytics,
     admin,
     plans,
-    coupons,
     billing,
     support,
     offers,
@@ -25,6 +26,10 @@ from app.routers import (
 )
 from app.core.bootstrap import ensure_development_admin
 from app.core.google_client import GoogleError
+from app.core.http_security import HttpSecurityMiddleware, security_headers
+from app.core.session import REQUEST_HEADER
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -44,11 +49,14 @@ async def lifespan(app: FastAPI):
     print(f"[STOP] Shutting down {settings.PROJECT_NAME}...")
 
 
+#: The API description is for development; a public server does not need to publish it.
+PUBLISH_DOCS = settings.is_local
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    docs_url=f"{settings.API_V1_STR}/docs",
-    redoc_url=f"{settings.API_V1_STR}/redoc",
+    openapi_url=f"{settings.API_V1_STR}/openapi.json" if PUBLISH_DOCS else None,
+    docs_url=f"{settings.API_V1_STR}/docs" if PUBLISH_DOCS else None,
+    redoc_url=f"{settings.API_V1_STR}/redoc" if PUBLISH_DOCS else None,
     lifespan=lifespan,
 )
 
@@ -57,6 +65,7 @@ def error_code(status_code: int) -> str:
     return {
         400: "BAD_REQUEST",
         401: "UNAUTHENTICATED",
+        402: "PLAN_REQUIRED",
         403: "FORBIDDEN",
         404: "NOT_FOUND",
         409: "CONFLICT",
@@ -68,6 +77,7 @@ def error_code(status_code: int) -> str:
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     detail = exc.detail if isinstance(exc.detail, dict) else {"detail": str(exc.detail)}
+    after = getattr(exc, "after_response", None)  # See app.core.audit.after_response
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -76,6 +86,30 @@ async def http_exception_handler(request: Request, exc: HTTPException):
             "fields": detail.get("fields"),
         },
         headers=exc.headers,
+        background=BackgroundTask(after) if after else None,
+    )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, exc: SQLAlchemyError):
+    """PostgreSQL's error details quote the row, such as a review or an email address, so the
+    error must not reach the server's own log."""
+    # Some FastAPI versions leave out the prefix of the router.
+    route = getattr(request.scope.get("route"), "path", "unknown route").removeprefix(settings.API_V1_STR)
+    logger.error("Database error in %s %s: %s", request.method, route, type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Something went wrong. Please try again.", "code": "INTERNAL_ERROR", "fields": None},
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception):
+    """Runs outside the middlewares, so the headers are added here. The error is still logged."""
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Something went wrong. Please try again.", "code": "INTERNAL_ERROR", "fields": None},
+        headers=security_headers(request.url.scheme),
     )
 
 
@@ -94,28 +128,34 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={
             "detail": "Request validation failed",
             "code": "VALIDATION_ERROR",
-            "fields": jsonable_encoder(exc.errors()),
+            # Without "input" and "ctx", which repeat what was sent: passwords, codes, tokens.
+            "fields": [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()],
         },
     )
 
 # CORS middleware for React frontend integration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    # Any local port during development; production allows CORS_ORIGINS only.
+    allow_origins=settings.allowed_origins,
+    # Any local port during development; a server allows CORS_ORIGINS only.
     allow_origin_regex=(
-        None if settings.ENVIRONMENT.lower() == "production" else r"http://(localhost|127\.0\.0\.1)(:\d+)?"
+        None if not settings.is_local else r"http://(localhost|127\.0\.0\.1)(:\d+)?"
     ),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    # The session cookie only changes something together with REQUEST_HEADER.
+    allow_headers=["Content-Type", "Authorization", REQUEST_HEADER[0]],
+)
+# Added last, so it is the outermost and also covers the answers of the one above.
+app.add_middleware(
+    HttpSecurityMiddleware,
+    docs_prefixes=(f"{settings.API_V1_STR}/docs", f"{settings.API_V1_STR}/redoc") if PUBLISH_DOCS else (),
 )
 
 # Register API Routers
 app.include_router(health.router, prefix=settings.API_V1_STR)
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(plans.router, prefix=settings.API_V1_STR)
-app.include_router(coupons.router, prefix=settings.API_V1_STR)
 app.include_router(billing.router, prefix=settings.API_V1_STR)
 app.include_router(offers.router, prefix=settings.API_V1_STR)
 app.include_router(support.router, prefix=settings.API_V1_STR)
@@ -125,7 +165,7 @@ app.include_router(reviews.router, prefix=settings.API_V1_STR)
 app.include_router(analytics.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
 app.include_router(google.router, prefix=settings.API_V1_STR)
-# Twilio calls this without a bearer token; it authenticates via X-Twilio-Signature.
+# Twilio calls this without a session; it authenticates via X-Twilio-Signature.
 app.include_router(webhooks.router, prefix=settings.API_V1_STR)
 
 
@@ -133,6 +173,6 @@ app.include_router(webhooks.router, prefix=settings.API_V1_STR)
 def root():
     return {
         "message": f"Welcome to {settings.PROJECT_NAME} API",
-        "docs": f"{settings.API_V1_STR}/docs",
+        "docs": f"{settings.API_V1_STR}/docs" if PUBLISH_DOCS else None,
         "health": f"{settings.API_V1_STR}/health",
     }

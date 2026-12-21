@@ -4,6 +4,7 @@ import { useAuth } from "@/lib/auth";
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
 import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 import {
   Building2,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 
 export default function Settings() {
-  const { user, refreshUser, logout, replaceToken } = useAuth();
+  const { user, refreshUser, forgetSession, sessionReplaced } = useAuth();
   const [activeTab, setActiveTab] = useState<"business" | "user" | "security" | "export" | "danger">("business");
 
   // Business form
@@ -83,8 +84,8 @@ export default function Settings() {
       });
       await refreshUser();
       toast.success("Business profile updated successfully in database!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update business profile.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSavingBiz(false);
     }
@@ -114,8 +115,8 @@ export default function Settings() {
       });
       await refreshUser();
       toast.success("User profile updated successfully!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update profile.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSavingUser(false);
     }
@@ -140,18 +141,18 @@ export default function Settings() {
 
     setSavingPwd(true);
     try {
-      const res = await apiClient<{ access_token: string }>("/auth/change-password", {
+      await apiClient("/auth/change-password", {
         method: "PUT",
         data: {
           current_password: pwdForm.currentPassword,
           new_password: pwdForm.newPassword,
         },
       });
-      replaceToken(res.access_token);
+      sessionReplaced();
       toast.success("Password changed. Other devices have been signed out.");
       setPwdForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to change password. Verify your current password.");
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setSavingPwd(false);
     }
@@ -160,8 +161,8 @@ export default function Settings() {
   const handleExportData = async () => {
     try {
       const [reviews, locations] = await Promise.all([
-        apiClient<any[]>("/reviews").catch(() => []),
-        apiClient<any[]>("/locations").catch(() => []),
+        apiClient<unknown[]>("/reviews"),
+        apiClient<unknown[]>("/locations"),
       ]);
 
       const exportObject = {
@@ -180,9 +181,9 @@ export default function Settings() {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      toast.success("Account data backup downloaded!");
+      toast.success("Your export was downloaded.");
     } catch {
-      toast.error("Failed to generate data backup.");
+      toast.error("The export failed, so nothing was downloaded. Please try again.");
     }
   };
 
@@ -195,9 +196,9 @@ export default function Settings() {
     try {
       await apiClient("/auth/account", { method: "DELETE" });
       toast.success("Account deactivated.");
-      logout();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to deactivate account.");
+      forgetSession();
+    } catch (err) {
+      toast.error(messageOf(err));
     } finally {
       setDeactivating(false);
     }
@@ -453,7 +454,7 @@ export default function Settings() {
               <div>
                 <h3 className="font-serif text-xl font-semibold">Data Backup & Export</h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Export all your customer reviews, AI replies, locations, and settings into a machine-readable JSON archive.
+                  Download your reviews, replies and locations as a JSON file.
                 </p>
               </div>
 
@@ -482,14 +483,14 @@ export default function Settings() {
               <div>
                 <h3 className="font-serif text-xl font-semibold text-destructive">Deactivate Account</h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Permanently disable automated replies and pause all active subscriptions.
+                  Close your access to TickReply.
                 </p>
               </div>
 
               <div className="p-4 rounded-2xl bg-destructive/10 border border-destructive/20 text-xs text-destructive space-y-2">
-                <div className="font-semibold">⚠️ Irreversible Action</div>
+                <div className="font-semibold">You cannot undo this yourself</div>
                 <p className="leading-relaxed">
-                  Deactivating your account stops WhatsApp automated review notifications and Google Profile synchronization.
+                  You are signed out everywhere and the Google connection is given up. Your data is not deleted, and paid time is not refunded automatically.
                 </p>
               </div>
 

@@ -1,21 +1,48 @@
-from typing import List
+from typing import Dict, List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.review_metrics import locations_without_totals, review_totals
+from app.core.subscription import Entitlement, locations_in_plan, require_room_for_location
 from app.routers.auth import get_current_user
+from app.routers.plan_access import current_entitlement, require_plan
 from app.models.user import User
 from app.models.location import Location
+from app.models.review import Review
+from app.schemas.ids import RowId
 from app.schemas.location import LocationCreate, LocationUpdate, LocationResponse
 
 router = APIRouter(prefix="/locations", tags=["Locations Management"])
 
 
+async def _with_totals(
+    db: AsyncSession, business_id: int, locations: List[Location], entitlement: Entitlement
+) -> List[LocationResponse]:
+    """The totals come from the reviews, not from the columns of the location."""
+    without_totals = await locations_without_totals(db, business_id)
+    in_plan = await locations_in_plan(db, business_id, entitlement)
+    reviews: Dict[int, List[Review]] = {}
+    shown = [l.id for l in locations if l.id not in without_totals]
+    for review in (await db.execute(select(Review).where(Review.location_id.in_(shown)))).scalars():
+        reviews.setdefault(review.location_id, []).append(review)
+    return [
+        LocationResponse.model_validate(l).model_copy(
+            update={
+                **review_totals(reviews.get(l.id, []), available=l.id not in without_totals),
+                "in_plan": l.id in in_plan,
+            }
+        )
+        for l in locations
+    ]
+
+
 @router.get("", response_model=List[LocationResponse])
 async def list_locations(
     current_user: User = Depends(get_current_user),
+    entitlement: Entitlement = Depends(current_entitlement),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -25,17 +52,18 @@ async def list_locations(
     if not business:
         return []
 
-    stmt = select(Location).where(Location.business_id == business.id).order_by(Location.created_at.asc())
+    stmt = select(Location).where(Location.business_id == business.id).order_by(Location.created_at, Location.id)
     result = await db.execute(stmt)
     locations = result.scalars().all()
 
-    return locations
+    return await _with_totals(db, business.id, locations, entitlement)
 
 
 @router.post("", response_model=LocationResponse, status_code=status.HTTP_201_CREATED)
 async def create_location(
     req: LocationCreate,
     current_user: User = Depends(get_current_user),
+    entitlement: Entitlement = Depends(require_plan),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -45,6 +73,7 @@ async def create_location(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
+    await require_room_for_location(db, entitlement, business.id)
     location = Location(
         name=req.name.strip(),
         address=req.address.strip(),
@@ -52,23 +81,20 @@ async def create_location(
         country=req.country or "India",
         auto_reply_mode=req.auto_reply_mode or "Safe",
         whatsapp=req.whatsapp or current_user.phone,
-        rating=5.0,
-        total_reviews=0,
-        pending_replies=0,
-        negative_reviews=0,
         business_id=business.id,
     )
     db.add(location)
     await db.commit()
     await db.refresh(location)
-    return location
+    return (await _with_totals(db, business.id, [location], entitlement))[0]
 
 
 @router.put("/{location_id}", response_model=LocationResponse)
 async def update_location(
-    location_id: int,
+    location_id: RowId,
     req: LocationUpdate,
     current_user: User = Depends(get_current_user),
+    entitlement: Entitlement = Depends(current_entitlement),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -100,12 +126,12 @@ async def update_location(
 
     await db.commit()
     await db.refresh(location)
-    return location
+    return (await _with_totals(db, business.id, [location], entitlement))[0]
 
 
 @router.delete("/{location_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_location(
-    location_id: int,
+    location_id: RowId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -116,7 +142,12 @@ async def delete_location(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(Location).where(Location.id == location_id, Location.business_id == business.id)
+    # Locked before its reviews, in the same order as a review synchronization locks them.
+    stmt = (
+        select(Location)
+        .where(Location.id == location_id, Location.business_id == business.id)
+        .with_for_update()
+    )
     result = await db.execute(stmt)
     location = result.scalar_one_or_none()
 

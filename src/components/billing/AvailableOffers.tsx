@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Tag, Loader2, Copy, Check, Sparkles } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
 
 export interface OfferItem {
@@ -18,12 +19,13 @@ export interface OfferItem {
 
 /**
  * Read-only list of the business's currently active promo campaigns, reused inside Billing.
- * These are marketing offers (GET /offers), NOT the checkout coupons applied by
- * POST /billing/coupons/validate — so they are intentionally display/copy only.
+ * These are marketing offers (GET /offers), NOT the checkout coupons of
+ * POST /billing/quote — so they are intentionally display/copy only.
  */
 export default function AvailableOffers() {
   const [offers, setOffers] = useState<OfferItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,8 +36,7 @@ export default function AvailableOffers() {
         const res = await apiClient<OfferItem[]>("/offers");
         if (active) setOffers(res || []);
       } catch (err) {
-        console.error("Failed to load offers:", err);
-        if (active) setOffers([]);
+        if (active) setError(messageOf(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -57,7 +58,7 @@ export default function AvailableOffers() {
   return (
     <div className="mt-6">
       <div className="flex items-center justify-between gap-3 mb-1">
-        <h3 className="font-serif text-lg font-semibold">Available Offers</h3>
+        <h3 className="font-serif text-lg font-semibold">Your offers</h3>
         {offers.length > 0 && (
           <Link
             to="/app/offers"
@@ -68,20 +69,21 @@ export default function AvailableOffers() {
         )}
       </div>
       <p className="text-xs text-muted-foreground mb-4">
-        Promotional campaigns currently running for your business.
+        Promo codes you saved for your own customers. They are not discounts on TickReply.
       </p>
 
       {loading ? (
         <div className="flex items-center justify-center py-10 text-muted-foreground">
           <Loader2 className="size-5 animate-spin mr-2" /> Loading offers...
         </div>
+      ) : error ? (
+        <p role="alert" className="text-xs text-destructive">Could not load your offers. {error}</p>
       ) : availableOffers.length === 0 ? (
         <div className="border border-dashed border-border rounded-3xl py-12 text-center bg-muted/20">
           <div className="w-12 h-12 rounded-full bg-primary/10 text-primary grid place-items-center mx-auto mb-3">
             <Tag className="size-6" />
           </div>
-          <p className="font-serif text-base font-semibold">No offers available right now.</p>
-          <p className="text-xs text-muted-foreground mt-1">Check back soon for new promotions.</p>
+          <p className="font-serif text-base font-semibold">You have not saved any active offers.</p>
         </div>
       ) : (
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -90,7 +92,7 @@ export default function AvailableOffers() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h4 className="font-semibold text-sm">{offer.title}</h4>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">{offer.platform}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Not published</p>
                 </div>
                 <span className="rounded-full bg-primary/10 text-primary px-2.5 py-1 text-[11px] font-semibold shrink-0">
                   {offer.discount}

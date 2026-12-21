@@ -18,12 +18,12 @@ class OfferCreate(OfferBase):
 
 
 class OfferUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    discount: Optional[str] = None
-    code: Optional[str] = None
-    valid_until: Optional[str] = None
-    platform: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=255)
+    description: Optional[str] = Field(None, max_length=1000)
+    discount: Optional[str] = Field(None, max_length=100)
+    code: Optional[str] = Field(None, max_length=50)
+    valid_until: Optional[str] = Field(None, max_length=100)
+    platform: Optional[str] = Field(None, max_length=50)
     is_active: Optional[bool] = None
 
 
