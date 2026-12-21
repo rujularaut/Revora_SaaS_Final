@@ -1,6 +1,6 @@
-"""Inbound Twilio webhooks.
+"""Inbound Twilio webhooks: messages from users, and reports about messages we sent.
 
-Only the WhatsApp inbound endpoint is exposed here. It is intentionally unauthenticated
+Both endpoints are intentionally unauthenticated
 at the HTTP layer because Twilio cannot send a bearer token; authenticity comes from
 the ``X-Twilio-Signature`` check instead, before anything is parsed further or stored.
 
@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from app.core.config import settings
+from app.core import whatsapp_outbox
 from app.core.database import AsyncSessionLocal
 from app.core.rate_limit import enforce
 from app.core.twilio_security import (
@@ -94,7 +95,7 @@ async def twilio_whatsapp_inbound(request: Request):
 
     logger.info("WhatsApp webhook handled: %s", outcome.as_log_fields())
 
-    if outcome.reply_text:
+    if outcome.reply_text and settings.WHATSAPP_NOTIFICATIONS_ENABLED:
         sender = normalize_phone_number(incoming.get("from"))
         try:
             # Two bots answering each other would otherwise never stop.
@@ -111,3 +112,34 @@ async def twilio_whatsapp_inbound(request: Request):
         )
 
     return _empty_twiml()
+
+
+@router.post("/twilio/whatsapp/status")
+async def twilio_message_status(request: Request):
+    """Twilio reports what became of an alert: see whatsapp_outbox.record_report."""
+    params = await _read_form(request)
+    if params is None:
+        return Response(content="unreadable request", status_code=400)
+    if should_validate_signature():
+        configured = (settings.TWILIO_STATUS_CALLBACK_URL or "").strip()
+        url = f"{configured}?{request.url.query}" if configured else str(request.url)
+        if not is_valid_twilio_signature(
+            url, params, request.headers.get("x-twilio-signature"), get_validation_token()
+        ):
+            logger.warning("Rejected WhatsApp status report: invalid X-Twilio-Signature.")
+            return Response(content="invalid signature", status_code=403)
+
+    alert, message_sid = request.query_params.get("alert", ""), params.get("MessageSid") or ""
+    status = (params.get("MessageStatus") or "").lower()
+    if not (alert.isascii() and alert.isdigit() and int(alert) < 2**31 and 0 < len(message_sid) <= 64):
+        return Response(content="unknown message", status_code=400)
+    try:
+        async with AsyncSessionLocal() as db:
+            changed = await whatsapp_outbox.record_report(db, int(alert), message_sid, status, params.get("ErrorCode"))
+            await db.commit()
+    except Exception as err:
+        logger.error("WhatsApp status report could not be stored: %s", type(err).__name__)
+        return Response(status_code=500)  # Twilio may repeat it
+    if changed:
+        logger.info("WhatsApp alert %s was reported as %s", alert, status)
+    return Response(status_code=204)

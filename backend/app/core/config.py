@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_TIMEOUT_SECONDS: int = 20
     GEMINI_TEMPERATURE: float = 0.7
+    # Every WhatsApp message except verification codes: review alerts, test messages and the answers
+    # to YES / EDIT / SKIP. While it is off nothing is queued either, so nothing is sent later.
+    WHATSAPP_NOTIFICATIONS_ENABLED: bool = False
     TWILIO_ACCOUNT_SID: Optional[str] = None
     TWILIO_AUTH_TOKEN: Optional[str] = None
     TWILIO_WHATSAPP_NUMBER: Optional[str] = None
@@ -132,6 +135,9 @@ class Settings(BaseSettings):
     # The exact address configured at Twilio, which is what Twilio signs. Needed behind a proxy
     # that ends TLS, because the backend then sees another address.
     TWILIO_WEBHOOK_URL: Optional[str] = None
+    # Public address of <API>/api/v1/webhooks/twilio/whatsapp/status, where Twilio reports whether
+    # a message was delivered. Without it that is never known, and never claimed.
+    TWILIO_STATUS_CALLBACK_URL: Optional[str] = None
     STRIPE_SECRET_KEY: Optional[str] = None
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
 
@@ -294,7 +300,7 @@ class Settings(BaseSettings):
                 raise ValueError("FRONTEND_URL must be the public https:// address in production")
             if len(self.SECRET_KEY) < 32:
                 raise ValueError("SECRET_KEY must have at least 32 characters in production")
-            for name in ("GOOGLE_REDIRECT_URI", "TWILIO_WEBHOOK_URL"):
+            for name in ("GOOGLE_REDIRECT_URI", "TWILIO_WEBHOOK_URL", "TWILIO_STATUS_CALLBACK_URL"):
                 if (getattr(self, name) or "").strip() and not is_public_https(getattr(self, name)):
                     raise ValueError(f"{name} must be a public https:// address in production")
             if "CORS_ORIGINS" in self.model_fields_set and not all(is_public_https(o) for o in self.CORS_ORIGINS):

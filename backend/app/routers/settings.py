@@ -1,10 +1,13 @@
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.core.config import settings as config
 from app.core.database import get_db
+from app.core.exceptions import coded_error
 from app.core.ai import generate_ai_reply
 from app.core import phone_verification
 from app.core.rate_limit import enforce, enforce_ai
@@ -146,6 +149,12 @@ async def preview_ai_generation(
     }
 
 
+def _whatsapp_response(row: WhatsAppSettings) -> WhatsAppSettingsResponse:
+    response = WhatsAppSettingsResponse.model_validate(row)
+    response.alerts_available = config.WHATSAPP_NOTIFICATIONS_ENABLED
+    return response
+
+
 @router.get("/whatsapp", response_model=WhatsAppSettingsResponse)
 async def get_whatsapp_settings(
     current_user: User = Depends(get_current_user),
@@ -173,7 +182,7 @@ async def get_whatsapp_settings(
         await db.commit()
         await db.refresh(settings)
 
-    return settings
+    return _whatsapp_response(settings)
 
 
 @router.put("/whatsapp", response_model=WhatsAppSettingsResponse)
@@ -213,10 +222,18 @@ async def update_whatsapp_settings(
         settings.frequency = req.frequency
     if req.alert_template is not None:
         settings.alert_template = req.alert_template
+    if req.alerts_enabled is True:
+        phone = normalize_phone_number(settings.phone_number)
+        if phone is None:
+            raise coded_error(422, "ALERT_PHONE_MISSING", "Save a WhatsApp number first, then turn alerts on.")
+        if settings.opted_in_phone != phone:
+            settings.opted_in_phone, settings.opted_in_at = phone, datetime.now(timezone.utc)
+    elif req.alerts_enabled is False:
+        settings.opted_in_phone = settings.opted_in_at = None
 
     await db.commit()
     await db.refresh(settings)
-    return settings
+    return _whatsapp_response(settings)
 
 
 @router.post("/whatsapp/test", dependencies=[Depends(require_plan)])
@@ -241,6 +258,8 @@ async def send_test_whatsapp(
     own = {normalize_phone_number(n) for n in (current_user.phone, *saved.scalars())} - {None}
     if normalize_phone_number(req.phone_number) not in own:
         raise HTTPException(status_code=400, detail="Verify and save this phone number before testing it.")
+    if not config.WHATSAPP_NOTIFICATIONS_ENABLED:
+        raise coded_error(503, "WHATSAPP_DISABLED", "WhatsApp messages are not available yet, so nothing was sent.")
     await enforce(("whatsapp-test", str(current_user.id), 5, 3600))
 
     sample_text = req.sample_text or (
@@ -257,10 +276,10 @@ async def send_test_whatsapp(
     delivered = status_value == "sent"
 
     if delivered:
-        message = f"Test alert accepted by Twilio for {result.get('recipient')}."
+        message = f"WhatsApp accepted the test message for {result.get('recipient')}. It should arrive shortly."
     else:
         # The exact reason names server settings; it is in the server log.
-        message = "The test message could not be sent. WhatsApp messages may not be available right now."
+        message = "WhatsApp did not confirm the test message, so it may not arrive."
 
     return {
         "success": delivered,

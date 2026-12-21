@@ -194,7 +194,7 @@ def test_webhook_confirmation_is_not_sent_as_the_alert_template(api, make_user, 
 
 
 def test_alert_template_placeholders_are_plain_text():
-    from app.routers.reviews import render_alert_template
+    from app.core.whatsapp_outbox import render_alert_template
     template = "{customer} {rating:>9999999999} {customer.__class__} {unknown}"
     assert render_alert_template(template, customer="Ann", rating="1") == (
         "Ann {rating:>9999999999} {customer.__class__} {unknown}"

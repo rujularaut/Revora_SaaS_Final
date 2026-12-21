@@ -47,16 +47,16 @@ def test_reply_stage(api, linked, imported, sql, action, posting, google_state, 
     sql("UPDATE reviews SET action_status = :a, google_posting_status = :p, "
         "google_posting_attempted_at = CASE WHEN CAST(:t AS boolean) THEN now() END",
         a=action, p=posting, t=posting != "NOT_CONNECTED")
-    [row] = api("GET", "/reviews", linked).json()
+    [row] = api("GET", "/reviews", linked).json()["items"]
     assert row["reply_stage"] == stage
     for other in ("WAITING", "APPROVED", "PUBLISHED", stage):
-        found = api("GET", "/reviews", linked, params={"stage": other}).json()
+        found = api("GET", "/reviews", linked, params={"stage": other}).json()["items"]
         assert len(found) == (other == stage)
 
 
 def test_stages_can_be_combined_and_unknown_ones_are_refused(api, linked, add_manual):  # noqa: F811
     add_manual()
-    assert len(api("GET", "/reviews", linked, params={"stage": "SKIPPED,WAITING"}).json()) == 1
+    assert len(api("GET", "/reviews", linked, params={"stage": "SKIPPED,WAITING"}).json()["items"]) == 1
     assert api("GET", "/reviews", linked, params={"stage": "Posted"}).status_code == 422
 
 
@@ -80,13 +80,13 @@ def test_google_reviews_have_no_sentiment(api, linked, imported, add_manual, sql
     add_manual("Manual", rating=1)
     # As stored by an earlier version.
     sql("UPDATE reviews SET sentiment = 'Negative', sentiment_source = 'rating' WHERE google_review_id IS NOT NULL")
-    rows = api("GET", "/reviews", linked).json()
+    rows = api("GET", "/reviews", linked).json()["items"]
     assert {(r["from_google"], r["sentiment"]) for r in rows} == {(True, None), (False, "Negative")}
     assert all(r["sentiment_source"] is None for r in rows if r["from_google"])
-    filtered = api("GET", "/reviews", linked, params={"sentiment": "Negative"}).json()
+    filtered = api("GET", "/reviews", linked, params={"sentiment": "Negative"}).json()["items"]
     assert [r["reviewer_name"] for r in filtered] == ["Manual"]
     # Its stars bring a Google review into the alerts, never a label.
-    alerts = api("GET", "/reviews/alerts/negative", linked).json()
+    alerts = api("GET", "/reviews/alerts/negative", linked).json()["items"]
     assert sorted((r["from_google"], r["rating"]) for r in alerts) == [(False, 1), (True, 1)]
 
 
@@ -191,7 +191,8 @@ def test_admin_figures_need_an_administrator(api, make_user, path):
     assert api("GET", f"/admin{path}", make_user()).status_code == 403
 
 
-def test_ai_preview_says_when_it_is_a_template(api, make_user):
+def test_ai_preview_says_when_it_is_a_template(api, make_user, gemini):
+    gemini.fail = True
     result = api("POST", "/settings/ai/preview", make_user(), json={"sample_review_text": "Good", "rating": 5})
     assert result.status_code == 200, result.text
     assert result.json()["ai_status"] == "fallback"

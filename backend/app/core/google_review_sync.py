@@ -9,7 +9,7 @@ It never deletes a review, generates text, sends a message or publishes a reply.
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import or_, select, update
@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.google_client import GoogleError
 from app.core.google_reviews import GoogleReview
-from app.models.google import GoogleLocationLink
+from app.models.google import REVIEWS_SYNC_ABANDONED_AFTER, GoogleLocationLink
 from app.models.location import Location
 from app.models.review import Review
 
@@ -31,7 +31,7 @@ MAX_DURATION = 300
 #: 2026-06-17: "some reviews may be missing from page 2 onwards", occasionally.
 LISTING_ATTEMPTS = 3
 #: A synchronization older than this died with its process; another may take over.
-ABANDONED_AFTER = timedelta(minutes=15)
+ABANDONED_AFTER = REVIEWS_SYNC_ABANDONED_AFTER
 
 ANONYMOUS = "Google user"
 

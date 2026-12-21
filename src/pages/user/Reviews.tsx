@@ -1,32 +1,30 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { LoadState } from "@/components/dashboard/LoadState";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Pager } from "@/components/dashboard/Pager";
+import { ManualReviewForm } from "@/components/reviews/ManualReviewForm";
+import { ReviewDetail } from "@/components/reviews/ReviewDetail";
 import {
   Bot,
   CheckCircle2,
   SkipForward,
-  Loader2,
   Search,
-  Sparkles,
   MapPin,
   Star,
   CheckSquare,
   Square,
-  ChevronLeft,
-  ChevronRight,
+  Plus,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import type { ReviewResponse } from "@/lib/contracts";
-import { AT_GOOGLE, NOT_PUBLISHED, REPLY_STAGES } from "@/lib/reply-stage";
+import type { LocationSummary, ReviewPage, ReviewResponse } from "@/lib/contracts";
+import { AT_GOOGLE, REPLY_STAGES } from "@/lib/reply-stage";
+import { sourceLabel } from "@/lib/reviews";
 import { messageOf, useLoad } from "@/hooks/use-load";
 import { toast } from "sonner";
 
-interface LocationOption {
-  id: number;
-  name: string;
+interface LocationOption extends LocationSummary {
   city: string;
 }
 
@@ -39,16 +37,10 @@ const TABS = [
   { label: "Rejected or failed", stage: "REJECTED,FAILED" },
   { label: "On Google", stage: "PUBLISHED,REPLIED_ON_GOOGLE" },
 ];
-const FILTERS = ["stage", "search", "location_id", "sentiment"];
+const FILTERS = ["stage", "search", "location_id", "rating", "source", "sentiment"];
 const PAGE_SIZE = 8;
 const selectClass =
-  "min-w-0 flex-1 text-xs rounded-full border border-input bg-background px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary";
-
-function draftLabel(review: ReviewResponse) {
-  if (!review.ai_draft) return "Your reply";
-  if (review.reply_stage === "EDITED") return "Your approved reply";
-  return review.ai_status === "fallback" ? "Standard template (AI was not available)" : "Suggested reply";
-}
+  "min-w-0 text-xs rounded-full border border-input bg-background px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary";
 
 export default function Reviews() {
   // The filters live in the URL, so links from other pages and the back button work.
@@ -59,41 +51,55 @@ export default function Reviews() {
     if (value) query.set(name, value);
   }
   const filters = query.toString();
-  const path = filters ? `/reviews?${filters}` : "/reviews";
-  const load = useLoad<ReviewResponse[]>(path);
+  const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "", 10) || 1);
+  if (page > 1) query.set("page", String(page));
+  query.set("page_size", String(PAGE_SIZE));
+  const path = `/reviews?${query}`;
+  const load = useLoad<ReviewPage>(path);
   const { reload } = load;
   const locations = useLoad<LocationOption[]>("/locations");
 
   const [active, setActive] = useState<ReviewResponse | null>(null);
-  const [draftText, setDraftText] = useState("");
-  const [busy, setBusy] = useState<"decision" | "draft" | "bulk" | null>(null);
+  // "new", or the review that is being changed
+  const [form, setForm] = useState<"new" | ReviewResponse | null>(null);
+  const [busy, setBusy] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [requestedPage, setRequestedPage] = useState(1);
 
-  useEffect(() => {
-    setRequestedPage(1);
-    setSelectedIds([]);
-  }, [path]);
+  useEffect(() => setSelectedIds([]), [path]);
+
+  const setPage = useCallback(
+    (number: number, replace = false) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (number > 1) next.set("page", String(number));
+          else next.delete("page");
+          return next;
+        },
+        { replace }
+      ),
+    [setSearchParams]
+  );
 
   const setParam = (name: string, value: string) =>
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (value) next.set(name, value);
       else next.delete(name);
+      next.delete("page");
       return next;
     });
 
-  const open = (review: ReviewResponse) => {
-    setActive(review);
-    setDraftText(review.final_reply_text || review.ai_draft || "");
-  };
+  // The page no longer exists, for example after its last review was deleted.
+  const beyondTheEnd = page > 1 && load.data?.items.length === 0;
+  useEffect(() => {
+    if (beyondTheEnd) setPage(1, true);
+  }, [beyondTheEnd, setPage]);
 
-  // A link from the alerts opens its review, once.
+  // A link from the alerts opens its review, once. It need not be on this page of the inbox.
   const linkedId = searchParams.get("review");
   useEffect(() => {
-    if (!linkedId || !load.data) return;
-    const linked = load.data.find((r) => String(r.id) === linkedId);
-    if (linked) open(linked);
+    if (!linkedId) return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -102,48 +108,29 @@ export default function Reviews() {
       },
       { replace: true }
     );
-  }, [linkedId, load.data, setSearchParams]);
+    if (!/^\d+$/.test(linkedId)) return;
+    apiClient<ReviewResponse>(`/reviews/${linkedId}`).then(setActive, (err) => toast.error(messageOf(err)));
+  }, [linkedId, setSearchParams]);
 
-  const decide = async (decision: "APPROVE" | "SKIP") => {
-    if (!active) return;
-    const text = draftText.trim();
-    const action = decision === "SKIP" ? "SKIP" : text === (active.ai_draft || "").trim() ? "YES" : "EDIT";
-    setBusy("decision");
-    try {
-      await apiClient(`/reviews/${active.id}/action`, {
-        method: "PUT",
-        data: action === "SKIP" ? { action } : { action, reply_text: text },
-      });
-      if (action === "SKIP") toast.info("Review skipped.");
-      else toast.success("Reply approved and saved in TickReply.", { description: active.from_google ? NOT_PUBLISHED : undefined });
-      setActive(null);
-      reload();
-    } catch (err) {
-      toast.error(messageOf(err));
-    } finally {
-      setBusy(null);
+  const onSaved = (review: ReviewResponse) => {
+    if (form === "new") {
+      if (review.ai_status === "failed") toast.warning("Review added, but AI could not write a reply. You can try again.");
+      else {
+        toast.success("Review added.", {
+          description: review.reply_stage === "APPROVED" ? "Its reply was approved automatically, as you set for this location." : undefined,
+        });
+      }
+      if (page > 1) setPage(1);
+    } else {
+      toast.success("Review changed.", { description: review.ai_draft ? "The reply is still the one from before." : undefined });
     }
-  };
-
-  const suggestAnother = async () => {
-    if (!active) return;
-    setBusy("draft");
-    try {
-      const updated = await apiClient<ReviewResponse>(`/reviews/${active.id}/regenerate-ai`, { method: "POST" });
-      setDraftText(updated.ai_draft);
-      setActive(updated);
-      if (updated.ai_status === "fallback") toast.warning("AI is not available right now. This is a standard template.");
-      else toast.success("New suggestion written by AI.");
-      reload();
-    } catch (err) {
-      toast.error(messageOf(err));
-    } finally {
-      setBusy(null);
-    }
+    setForm(null);
+    setActive(review);
+    reload();
   };
 
   const decideSelected = async (action: "YES" | "SKIP") => {
-    setBusy("bulk");
+    setBusy(true);
     try {
       const result = await apiClient<{ message: string; updated: number }>("/reviews/bulk-action", {
         method: "POST",
@@ -156,7 +143,7 @@ export default function Reviews() {
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -168,6 +155,15 @@ export default function Reviews() {
       <PageHeader
         title="Reviews Inbox"
         subtitle="Read your reviews and decide on a reply. Approving saves it here; nothing is published to Google yet."
+        actions={
+          <button
+            onClick={() => setForm("new")}
+            disabled={!locations.data}
+            className="rounded-full bg-primary text-primary-foreground px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition disabled:opacity-50"
+          >
+            <Plus className="size-3.5" /> Add a review
+          </button>
+        }
       />
 
       <div className="card-soft p-4 mb-4 space-y-3">
@@ -218,7 +214,7 @@ export default function Reviews() {
               </button>
             )}
           </form>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 lg:flex gap-2">
             <select
               aria-label="Location"
               value={searchParams.get("location_id") ?? ""}
@@ -231,6 +227,29 @@ export default function Reviews() {
                   {loc.name} ({loc.city})
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Rating"
+              value={searchParams.get("rating") ?? ""}
+              onChange={(e) => setParam("rating", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">Any rating</option>
+              {[5, 4, 3, 2, 1].map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? "star" : "stars"}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Source"
+              value={searchParams.get("source") ?? ""}
+              onChange={(e) => setParam("source", e.target.value)}
+              className={selectClass}
+            >
+              <option value="">Any source</option>
+              <option value="google">Google</option>
+              <option value="manual">Added manually</option>
             </select>
             {/* Google reviews get no sentiment: see backend/app/core/review_metrics.py. */}
             <select
@@ -251,19 +270,20 @@ export default function Reviews() {
       </div>
 
       <LoadState load={load} loading="Loading reviews...">
-        {(reviews) => {
-          const pages = Math.max(1, Math.ceil(reviews.length / PAGE_SIZE));
-          const page = Math.min(requestedPage, pages);
-          const visible = reviews.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+        {(data) => {
+          const visible = data.items;
           const selectable = visible.filter((r) => !AT_GOOGLE.includes(r.reply_stage)).map((r) => r.id);
           const allSelected = selectable.length > 0 && selectable.every((id) => selectedIds.includes(id));
-          // The number of Google reviews is a total, and those are unavailable.
-          const countable = !reviews.some((r) => r.from_google);
 
-          if (reviews.length === 0) {
+          if (visible.length === 0) {
             return (
-              <div className="card-soft text-center py-16 text-muted-foreground text-sm">
-                {filters ? "No reviews match your current filters." : "No reviews yet."}
+              <div className="card-soft text-center py-16 px-4 text-muted-foreground text-sm">
+                <p>{filters ? "No reviews match your current filters." : "No reviews yet."}</p>
+                {filters && (
+                  <button onClick={() => setSearchParams({})} className="mt-3 underline hover:text-foreground">
+                    Clear all filters
+                  </button>
+                )}
               </div>
             );
           }
@@ -275,14 +295,14 @@ export default function Reviews() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => decideSelected("YES")}
-                      disabled={busy !== null}
+                      disabled={busy}
                       className="px-3 py-1 bg-emerald-700 text-white rounded-full text-xs font-medium hover:bg-emerald-800 transition flex items-center gap-1 disabled:opacity-50"
                     >
                       <CheckCircle2 className="size-3" /> Approve replies
                     </button>
                     <button
                       onClick={() => decideSelected("SKIP")}
-                      disabled={busy !== null}
+                      disabled={busy}
                       className="px-3 py-1 bg-muted hover:bg-muted/80 text-muted-foreground rounded-full text-xs font-medium transition flex items-center gap-1 disabled:opacity-50"
                     >
                       <SkipForward className="size-3" /> Skip
@@ -319,9 +339,9 @@ export default function Reviews() {
                       key={r.id}
                       data-testid="review-row"
                       className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 px-5 py-4 hover:bg-muted/20 transition items-center cursor-pointer"
-                      onClick={() => open(r)}
+                      onClick={() => setActive(r)}
                     >
-                      <div className="col-span-1 hidden md:block">
+                      <div className={selectable.includes(r.id) ? "md:col-span-1" : "hidden md:block md:col-span-1"}>
                         {selectable.includes(r.id) && (
                           <button
                             aria-label={`Select the review of ${r.reviewer_name}`}
@@ -349,7 +369,7 @@ export default function Reviews() {
                             {r.reviewer_name}
                           </button>
                           <div className="text-[11px] text-muted-foreground">
-                            {r.review_date} · {r.from_google ? "Google" : "Added manually"}
+                            {r.review_date} · {sourceLabel(r)}
                             {r.sentiment && ` · ${r.sentiment}`}
                           </div>
                         </div>
@@ -363,6 +383,9 @@ export default function Reviews() {
                           <div className="text-[11px] text-primary/80 mt-0.5 flex items-center gap-1 min-w-0">
                             <Bot className="size-3 shrink-0" /> <span className="truncate">{r.ai_draft}</span>
                           </div>
+                        )}
+                        {!r.ai_draft && r.ai_status === "failed" && (
+                          <div className="text-[11px] text-destructive mt-0.5">AI could not write a reply</div>
                         )}
                       </div>
 
@@ -382,134 +405,23 @@ export default function Reviews() {
                   ))}
                 </div>
 
-                {pages > 1 && (
-                  <div className="flex items-center justify-between px-5 py-3 border-t border-border bg-muted/20 text-xs text-muted-foreground">
-                    <span>
-                      {countable
-                        ? `Showing ${(page - 1) * PAGE_SIZE + 1} to ${Math.min(page * PAGE_SIZE, reviews.length)} of ${reviews.length} reviews`
-                        : `Page ${page}`}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        aria-label="Previous page"
-                        onClick={() => setRequestedPage(page - 1)}
-                        disabled={page === 1}
-                        className="p-1 rounded-md border border-border bg-card hover:bg-muted disabled:opacity-40"
-                      >
-                        <ChevronLeft className="size-4" />
-                      </button>
-                      {countable && (
-                        <span className="font-medium text-foreground">
-                          {page} / {pages}
-                        </span>
-                      )}
-                      <button
-                        aria-label="Next page"
-                        onClick={() => setRequestedPage(page + 1)}
-                        disabled={page === pages}
-                        className="p-1 rounded-md border border-border bg-card hover:bg-muted disabled:opacity-40"
-                      >
-                        <ChevronRight className="size-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <Pager data={data} noun="reviews" onPage={setPage} className="border-t border-border bg-muted/20" />
               </div>
             </>
           );
         }}
       </LoadState>
 
-      {active && (
-        <Dialog open onOpenChange={(isOpen) => !isOpen && setActive(null)}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6">
-            <DialogHeader>
-              <DialogTitle className="font-serif text-xl flex flex-wrap items-center gap-3 pr-6">
-                Review
-                <span className="flex items-center gap-1 text-sm font-semibold font-sans">
-                  <Star className="size-4 fill-amber-400 text-amber-400" /> {active.rating}
-                </span>
-                <StatusBadge tone={REPLY_STAGES[active.reply_stage].tone} className="font-sans">
-                  {REPLY_STAGES[active.reply_stage].label}
-                </StatusBadge>
-              </DialogTitle>
-              <DialogDescription className="text-left">{REPLY_STAGES[active.reply_stage].note}</DialogDescription>
-            </DialogHeader>
-
-            <div className="p-4 rounded-2xl bg-muted/40 border border-border/80 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-x-4 text-xs">
-                <span className="font-semibold text-foreground">{active.reviewer_name}</span>
-                <span className="text-muted-foreground">
-                  {active.review_date} · {active.location_name}
-                </span>
-              </div>
-              <p className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap">
-                {active.text || <span className="italic text-muted-foreground">No written comment.</span>}
-              </p>
-            </div>
-
-            {active.google_reply_text && (
-              <div className="p-4 rounded-2xl border border-border/80 space-y-1">
-                <div className="text-xs font-semibold text-muted-foreground">Reply at Google</div>
-                <p className="text-sm whitespace-pre-wrap">{active.google_reply_text}</p>
-              </div>
-            )}
-
-            {!AT_GOOGLE.includes(active.reply_stage) && (
-              <>
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label htmlFor="reply" className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                      <Bot className="size-4 text-primary" /> {draftLabel(active)}
-                    </label>
-                    {/* The server refuses it too, until Google has answered. */}
-                    {active.from_google ? (
-                      <span className="text-xs text-muted-foreground">AI suggestions are not available for Google reviews</span>
-                    ) : (
-                      <button
-                        onClick={suggestAnother}
-                        disabled={busy !== null}
-                        className="text-xs text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
-                      >
-                        <Sparkles className={`size-3 ${busy === "draft" ? "animate-spin" : ""}`} />
-                        {busy === "draft" ? "Writing..." : "Suggest a reply with AI"}
-                      </button>
-                    )}
-                  </div>
-                  <textarea
-                    id="reply"
-                    rows={4}
-                    value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
-                    placeholder="Write a reply..."
-                    className="w-full p-3 rounded-2xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Approving saves the reply in TickReply. {active.from_google && NOT_PUBLISHED}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
-                  <button
-                    onClick={() => decide("SKIP")}
-                    disabled={busy !== null}
-                    className="px-4 py-2 rounded-full border border-border text-xs font-medium hover:bg-muted transition text-muted-foreground flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <SkipForward className="size-3" /> Skip
-                  </button>
-                  <button
-                    onClick={() => decide("APPROVE")}
-                    disabled={busy !== null || !draftText.trim()}
-                    className="px-5 py-2 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
-                  >
-                    {busy === "decision" ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                    Approve reply
-                  </button>
-                </div>
-              </>
-            )}
-          </DialogContent>
-        </Dialog>
+      {active && !form && (
+        <ReviewDetail key={active.id} review={active} onClose={() => setActive(null)} onChanged={reload} onEdit={() => setForm(active)} />
+      )}
+      {form && (
+        <ManualReviewForm
+          review={form === "new" ? undefined : form}
+          locations={locations.data ?? []}
+          onClose={() => setForm(null)}
+          onSaved={onSaved}
+        />
       )}
     </>
   );

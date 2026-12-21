@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
+import { LoadError } from "@/components/dashboard/LoadState";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { MessageCircle, Send, Loader2, ShieldCheck, FileText } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import type { WhatsAppSettingsResponse } from "@/lib/contracts";
 import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
 import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
@@ -23,29 +25,45 @@ export default function WhatsAppSettings() {
   const [saving, setSaving] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
 
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        setLoading(true);
-        const data = await apiClient<{ phone_number?: string; channel?: string; alert_template?: string }>("/settings/whatsapp");
-        if (data) {
-          if (data.phone_number) {
-            setPhone(data.phone_number);
-            setSavedPhone(data.phone_number);
-          }
-          // SMS is no longer offered in this tab; ignore any previously saved
-          // value so the channel control never renders with nothing selected.
-          if (data.channel === "WhatsApp") setChannel(data.channel);
-          if (data.alert_template) setAlertTemplate(data.alert_template);
-        }
-      } catch (err) {
-        toast.error(messageOf(err));
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchSettings();
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // What the customer ticked, and what the server has.
+  const [alertsWanted, setAlertsWanted] = useState(false);
+  const [saved, setSaved] = useState({ enabled: false, available: false });
+
+  const show = useCallback((data: WhatsAppSettingsResponse) => {
+    if (data.phone_number) {
+      setPhone(data.phone_number);
+      setSavedPhone(data.phone_number);
+    }
+    // SMS is no longer offered in this tab; ignore any previously saved
+    // value so the channel control never renders with nothing selected.
+    if (data.channel === "WhatsApp") setChannel(data.channel);
+    if (data.alert_template) setAlertTemplate(data.alert_template);
+    setAlertsWanted(data.alerts_enabled);
+    setSaved({ enabled: data.alerts_enabled, available: data.alerts_available });
   }, []);
+
+  const fetchSettings = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      show(await apiClient<WhatsAppSettingsResponse>("/settings/whatsapp"));
+    } catch (err) {
+      setLoadError(messageOf(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [show]);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
+  /** They agree to messages on one number, so for another one they are asked again. */
+  const changePhone = (value: string) => {
+    setPhone(value);
+    setAlertsWanted(saved.enabled && isSamePhone(value, savedPhone));
+  };
 
   const handleSave = async () => {
     if (!phone.trim()) {
@@ -59,17 +77,20 @@ export default function WhatsAppSettings() {
 
     setSaving(true);
     try {
-      await apiClient("/settings/whatsapp", {
+      const data = await apiClient<WhatsAppSettingsResponse>("/settings/whatsapp", {
         method: "PUT",
         data: {
           phone_number: phone,
           phone_verification_token: isNewNumber ? verifiedPhone.token : null,
           channel,
           alert_template: alertTemplate,
+          alerts_enabled: alertsWanted,
         },
       });
-      setSavedPhone(phone);
-      toast.success("WhatsApp alert preferences & custom template saved!");
+      show(data);
+      toast.success(data.alerts_enabled ? "Saved. WhatsApp alerts are on." : "Saved. WhatsApp alerts are off.", {
+        description: data.alerts_available ? undefined : "TickReply does not send WhatsApp messages yet.",
+      });
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
@@ -97,7 +118,7 @@ export default function WhatsAppSettings() {
             .replace("{ai_reply}", "Thank you so much for your kind words, Eleanor!"),
         },
       });
-      // `success` means accepted by Twilio; anything else was not sent at all.
+      // `success`: accepted by WhatsApp, which is not yet delivered.
       if (res.success) toast.info(res.message);
       else toast.error(res.message);
     } catch (err) {
@@ -107,12 +128,38 @@ export default function WhatsAppSettings() {
     }
   };
 
+  const header = (
+    <PageHeader
+      title="WhatsApp Alerts"
+      subtitle="Get a message when you add a negative review, and answer it with YES, EDIT or SKIP. Reviews imported from Google do not send alerts."
+    />
+  );
+  // Without the saved settings, the form would show and save wrong ones.
+  if (loadError || loading) {
+    return (
+      <>
+        {header}
+        {loadError ? (
+          <LoadError message={loadError} onRetry={fetchSettings} />
+        ) : (
+          <div className="flex items-center justify-center p-12 text-muted-foreground">
+            <Loader2 className="size-6 animate-spin mr-2" /> Loading WhatsApp settings...
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
-      <PageHeader
-        title="WhatsApp Alerts"
-        subtitle="Get a message when a negative review is added manually, and answer it with YES, EDIT or SKIP. Reviews imported from Google do not send alerts yet."
-      />
+      {header}
+
+      {!saved.available && (
+        <div role="status" className="card-soft p-4 mb-6 text-sm text-muted-foreground">
+          TickReply does not send WhatsApp messages yet. You can save your settings, but no alert is sent until this is available.
+          Negative reviews are always listed under Negative Alerts.
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="card-soft p-6 space-y-5 border border-border/80">
@@ -123,14 +170,14 @@ export default function WhatsAppSettings() {
             <input
               type="text"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => changePhone(e.target.value)}
               placeholder="+91 98765 43210"
               className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary font-mono"
             />
             <p className="text-[11px] text-muted-foreground mt-1">
               Include country dial code (e.g. +91 for India, +1 for US/Canada).
             </p>
-            {!loading && isNewNumber && !isVerified && (
+            {isNewNumber && !isVerified && (
               <PhoneVerification
                 key={phone}
                 phone={phone}
@@ -138,6 +185,16 @@ export default function WhatsAppSettings() {
               />
             )}
           </div>
+
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={alertsWanted} onChange={(e) => setAlertsWanted(e.target.checked)} className="mt-1" />
+            <span>
+              Send me WhatsApp alerts on this number
+              <span className="block text-[11px] text-muted-foreground mt-0.5">
+                One message for each negative review that you add. Untick this, or answer STOP on WhatsApp, to end them.
+              </span>
+            </span>
+          </label>
 
           <div>
             <label className="text-xs font-semibold text-muted-foreground">Notification Channel</label>
@@ -174,11 +231,11 @@ export default function WhatsAppSettings() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 pt-2 border-t border-border/60">
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || loading}
+              disabled={saving}
               className="rounded-full bg-primary text-primary-foreground px-5 py-2.5 text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50 shadow-sm"
             >
               {saving && <Loader2 className="size-3.5 animate-spin" />}
@@ -187,8 +244,8 @@ export default function WhatsAppSettings() {
             <button
               type="button"
               onClick={handleSendTest}
-              disabled={sendingTest || loading || isNewNumber}
-              className="rounded-full border border-border px-5 py-2.5 text-xs font-medium inline-flex items-center gap-2 hover:bg-muted transition"
+              disabled={sendingTest || !saved.available || isNewNumber}
+              className="rounded-full border border-border px-5 py-2.5 text-xs font-medium inline-flex items-center gap-2 hover:bg-muted transition disabled:opacity-50"
             >
               {sendingTest ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <Send className="size-3.5" />}
               <span>{sendingTest ? "Sending..." : "Send Test Message"}</span>

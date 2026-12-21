@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { apiClient } from "@/lib/api";
-import type { GoogleAccount, GoogleLocation, GoogleStatus, LocationSummary } from "@/lib/contracts";
+import type { GoogleAccount, GoogleLink, GoogleLocation, GoogleStatus, LocationSummary } from "@/lib/contracts";
 import type { Subscription } from "@/lib/billing";
 import { takeGoogleOAuthResult } from "@/lib/googleOAuth";
 import { toast } from "sonner";
@@ -23,10 +23,21 @@ const primaryButton =
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Please try again.");
 const formatDate = (value?: string | null) => (value ? new Date(value).toLocaleString() : "—");
 
+/** What is known about the reviews of a linked location. A failure never hides the last success. */
+function syncText(link: GoogleLink) {
+  const last = link.reviews_synced_at ? formatDate(link.reviews_synced_at) : null;
+  if (link.reviews_sync_state === "running") return "Reviews are being synchronized now";
+  if (link.reviews_sync_state === "failed") {
+    return `The last review synchronization failed${last ? `. It last worked on ${last}` : ", and none has worked yet"}`;
+  }
+  return last ? `Reviews last synchronized on ${last}` : "Reviews were never synchronized";
+}
+
 export default function GoogleProfile() {
   const [status, setStatus] = useState<GoogleStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncingId, setSyncingId] = useState<number | null>(null);
   const started = useRef(false);
 
   const loadStatus = useCallback(async () => {
@@ -111,6 +122,22 @@ export default function GoogleProfile() {
     }
   };
 
+  // Only offered if the server allows it; the server checks that itself.
+  const syncReviews = async (locationId: number) => {
+    setBusy(true);
+    setSyncingId(locationId);
+    try {
+      await apiClient(`/google/links/${locationId}/sync-reviews`, { method: "POST" });
+      toast.success("Reviews synchronized.");
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      await loadStatus();
+      setSyncingId(null);
+      setBusy(false);
+    }
+  };
+
   const header = (
     <PageHeader title="Google Business Profile" subtitle="Manage your secure connection to Google." />
   );
@@ -184,8 +211,12 @@ export default function GoogleProfile() {
           <Notice>Google no longer accepts this connection: it expired or access was removed. Reconnect to continue.</Notice>
         )}
         {status.status === "connected" && !status.verified && (
-          <Notice>We could not confirm this connection with Google just now. The last known status is shown.</Notice>
+          <Notice>
+            We could not confirm this connection with Google just now. The last known status is shown.{" "}
+            <button onClick={loadStatus} className="underline">Check again</button>
+          </Notice>
         )}
+        {loadError && <Notice>Could not refresh, so this may be out of date. {loadError}</Notice>}
         {status.testing_mode && status.configured && (
           <Notice>
             TickReply&apos;s Google access is in testing: only approved test accounts can connect, and each
@@ -213,19 +244,47 @@ export default function GoogleProfile() {
 
       {status.links.length > 0 && (
         <div className="card-soft p-8 mt-6">
-          <h3 className="font-serif text-xl mb-4">Linked locations</h3>
+          <h3 className="font-serif text-xl">Linked locations</h3>
+          <p className="text-sm text-muted-foreground mt-1 mb-4">
+            {status.review_sync_available
+              ? "Synchronizing copies new and changed reviews from Google. It publishes nothing."
+              : "Copying reviews from Google is not available yet, so new Google reviews do not appear in TickReply."}
+          </p>
           <ul className="divide-y divide-border">
-            {status.links.map((link) => (
-              <li key={link.location_id} className="py-3 flex items-center justify-between gap-4 text-sm">
-                <span>
-                  <span className="font-medium">{link.location_name}</span>
-                  <span className="text-muted-foreground"> · Google: {link.google_title}</span>
-                </span>
-                <button onClick={() => unlink(link.location_id)} disabled={busy} className={outlineButton}>
-                  <Unlink className="size-3.5" /> Unlink
-                </button>
-              </li>
-            ))}
+            {status.links.map((link) => {
+              const running = syncingId === link.location_id || link.reviews_sync_state === "running";
+              return (
+                <li key={link.location_id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{link.location_name}</span>
+                      <span className="text-muted-foreground">Google: {link.google_title}</span>
+                      {status.status === "needs_reconnect" ? (
+                        <StatusBadge tone="reconnect">Needs reconnect</StatusBadge>
+                      ) : (
+                        <StatusBadge tone="connected">Linked</StatusBadge>
+                      )}
+                    </div>
+                    <div className={`text-xs mt-1 ${link.reviews_sync_state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+                      {syncText(link)}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      onClick={() => syncReviews(link.location_id)}
+                      disabled={busy || running || !status.review_sync_available || status.status !== "connected"}
+                      className={outlineButton}
+                    >
+                      <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} />
+                      {!status.review_sync_available ? "Sync not available" : running ? "Synchronizing..." : "Sync reviews"}
+                    </button>
+                    <button onClick={() => unlink(link.location_id)} disabled={busy} className={outlineButton}>
+                      <Unlink className="size-3.5" /> Unlink
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

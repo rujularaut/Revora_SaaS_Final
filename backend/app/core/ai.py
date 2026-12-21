@@ -61,9 +61,13 @@ async def generate_ai_reply(
     business_name: str = "TickReply",
     custom_instructions: Optional[str] = None,
     language_preference: Optional[str] = None,
+    template_fallback: bool = True,
 ) -> Dict[str, Any]:
     """
-    Gemini-first reply generation with the existing OpenAI and template fallbacks.
+    Gemini-first reply generation, with OpenAI as the second choice if it is configured.
+
+    `status` says what the text is: "generated" by an AI, or "fallback" for a fixed template. With
+    `template_fallback=False`, as for reviews, there is no template: "failed" and an empty reply.
     """
     tone = gemini_client.normalize_tone(tone)
     try:
@@ -124,17 +128,21 @@ async def generate_ai_reply(
             with urllib.request.urlopen(req, timeout=10) as response:
                 res_data = json.loads(response.read().decode("utf-8"))
                 generated_text = res_data["choices"][0]["message"]["content"].strip()
+                if not generated_text:
+                    raise ValueError("empty reply")
                 return {
                     "reply": generated_text,
                     "engine": "live_openai",
                     "model": "gpt-4o-mini",
                     "tone": tone,
-                    "status": "fallback",
+                    "status": "generated",
                     "usage": {},
                 }
         except Exception as err:
-            logger.warning("OpenAI request failed (%s). Using a standard template.", type(err).__name__)
+            logger.warning("OpenAI request failed (%s).", type(err).__name__)
     
+    if not template_fallback:
+        return {"reply": "", "engine": None, "model": None, "tone": tone, "status": "failed", "usage": {}}
     # Fallback when key is missing or call fails
     fallback = _get_fallback_reply(
         review_text=review_text,

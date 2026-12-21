@@ -1,11 +1,13 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from sqlalchemy.exc import SQLAlchemyError
+from app.core import whatsapp_outbox
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, require_current_schema
 import app.models  # Ensures all model tables are registered
@@ -44,7 +46,15 @@ async def lifespan(app: FastAPI):
 
     async with AsyncSessionLocal() as db:
         await ensure_development_admin(db)
+    # The tests call it themselves.
+    alerts = None
+    if settings.WHATSAPP_NOTIFICATIONS_ENABLED and settings.ENVIRONMENT != "test":
+        alerts = asyncio.create_task(whatsapp_outbox.run())
     yield
+    if alerts is not None:
+        alerts.cancel()
+        with suppress(asyncio.CancelledError):
+            await alerts
     # Shutdown actions
     print(f"[STOP] Shutting down {settings.PROJECT_NAME}...")
 

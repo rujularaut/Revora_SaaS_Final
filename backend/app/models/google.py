@@ -1,5 +1,5 @@
 """Google Business Profile connection, linked locations and pending OAuth attempts."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import (
@@ -8,6 +8,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import TimeStampedModel
+
+#: A review synchronization without an end after this time died with its process.
+REVIEWS_SYNC_ABANDONED_AFTER = timedelta(minutes=15)
 
 
 class GoogleConnection(TimeStampedModel):
@@ -66,6 +69,16 @@ class GoogleLocationLink(TimeStampedModel):
     reviews_sync_error: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # GoogleError.code
     # The last one that completed, even if a later one failed.
     reviews_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def reviews_sync_state(self) -> str:
+        """The latest synchronization: never | running | succeeded | failed."""
+        if self.reviews_sync_started_at is None:
+            return "never"
+        if self.reviews_sync_finished_at is None:
+            running = datetime.now(timezone.utc) - self.reviews_sync_started_at < REVIEWS_SYNC_ABANDONED_AFTER
+            return "running" if running else "failed"
+        return "failed" if self.reviews_sync_error else "succeeded"
 
 
 class GoogleOAuthState(TimeStampedModel):

@@ -61,7 +61,20 @@ export interface GoogleStatus {
   connected_at?: string | null;
   last_verified_at?: string | null;
   refresh_token_expires_at?: string | null;
-  links: { location_id: number; location_name: string; google_location: string; google_title: string }[];
+  /** False: the server refuses to copy reviews from Google. */
+  review_sync_available?: boolean;
+  links: GoogleLink[];
+}
+
+export interface GoogleLink {
+  location_id: number;
+  location_name: string;
+  google_location: string;
+  google_title: string;
+  /** The latest synchronization of its reviews. */
+  reviews_sync_state?: "never" | "running" | "succeeded" | "failed";
+  /** When one last succeeded, also if a later one failed. */
+  reviews_synced_at?: string | null;
 }
 
 export interface GoogleAccount {
@@ -81,6 +94,37 @@ export interface LocationSummary {
   name: string;
   /** False: paused, because the plan covers fewer locations. */
   in_plan?: boolean;
+}
+
+/** How feedback that was added manually reached the business. Google is not one of them. */
+export type ManualSource = "in_person" | "phone" | "email" | "message" | "feedback_form" | "other";
+
+/** What is known about the WhatsApp message about a review. See lib/alert-delivery.ts for the wording. */
+export interface AlertDelivery {
+  status: "queued" | "accepted" | "delivered" | "failed" | "unknown" | "not_sent";
+  /** Why it was "not_sent". */
+  reason?: string | null;
+  at?: string | null;
+}
+
+export interface WhatsAppSettingsResponse {
+  phone_number?: string | null;
+  channel?: string;
+  alert_template?: string | null;
+  /** The customer agreed to alerts on this number. */
+  alerts_enabled: boolean;
+  /** False: the server sends no messages at the moment, whatever the customer chose. */
+  alerts_available: boolean;
+}
+
+/** One page of the inbox, or of the alerts. */
+export interface ReviewPage {
+  items: ReviewResponse[];
+  page: number;
+  page_size: number;
+  has_next: boolean;
+  /** null: not available, because Google reviews are among them. */
+  total: number | null;
 }
 
 export interface ReviewResponse {
@@ -109,6 +153,23 @@ export interface ReviewResponse {
   reply_stage: ReplyStage;
   /** The reply that was found on Google, whoever wrote it. */
   google_reply_text?: string | null;
-  /** "fallback": a standard template, because AI was not available. */
-  ai_status?: string | null;
+  /** Google's reason, if it rejected the reply. */
+  google_reply_violation?: string | null;
+  google_synced_at?: string | null;
+  /** null: from Google, or added before this was asked. */
+  manual_source?: ManualSource | null;
+  /** YYYY-MM-DD, as entered. */
+  manual_date?: string | null;
+  added_at?: string | null;
+  /**
+   * Of `ai_draft`. "generated": written by AI. "failed": there is none, because AI could not write it.
+   * "fallback": a standard template, which earlier versions used in that case.
+   */
+  ai_status?: "generated" | "failed" | "fallback" | null;
+  /** Who wrote it: "gemini", or "live_openai". */
+  ai_engine?: string | null;
+  ai_model?: string | null;
+  ai_generated_at?: string | null;
+  /** null: there was none. */
+  whatsapp_alert?: AlertDelivery | null;
 }

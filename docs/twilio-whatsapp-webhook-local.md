@@ -51,9 +51,19 @@ sees an `http://` address: put the full address from above in `TWILIO_WEBHOOK_UR
 
 ## 4. Send yourself a test review
 
-Create a negative review from the Revora dashboard (or `POST /api/v1/reviews`). Because
-you now have a `TWILIO_CONTENT_SID`, Revora sends the template instead of a plain text
-message, with the three Quick Reply buttons attached.
+Alerts are off until both of these are done:
+
+1. Set `WHATSAPP_NOTIFICATIONS_ENABLED=true` in `backend/.env` and restart. This sends **real
+   messages** through your Twilio account.
+2. In the dashboard under **WhatsApp Alerts**, tick "Send me WhatsApp alerts on this number" and save.
+
+Then add a review with 1 or 2 stars in the inbox. Because you now have a `TWILIO_CONTENT_SID`,
+TickReply sends the template instead of a plain text message, with the three Quick Reply buttons
+attached. Changing a review never sends an alert, and neither do reviews from Google.
+
+To also see whether a message arrived, set `TWILIO_STATUS_CALLBACK_URL` to
+`https://<your-ngrok-host>/api/v1/webhooks/twilio/whatsapp/status` and restart. Without it the
+review shows "Handed to WhatsApp", because nobody told us more.
 
 Tap **YES / EDIT / SKIP** and watch the review's status change on the dashboard.
 
@@ -62,6 +72,7 @@ Tap **YES / EDIT / SKIP** and watch the review's status change on the dashboard.
 | Symptom | Cause |
 |---|---|
 | `403 invalid signature` | ngrok URL changed, `TWILIO_WEBHOOK_URL` is missing or outdated, or `TWILIO_AUTH_TOKEN` differs from the Twilio account. |
+| No alert is sent | The feature is off or the customer has not turned alerts on for this number: see step 4. Otherwise the review shows what became of its alert, and `whatsapp_review_alerts.error_code` why. |
 | Nothing happens, status stays `WAITING` | No open alert for that number. Confirm the alert's recipient matches the phone you are messaging from. |
 | Twilio error `21654` | Outside the 24-hour window. Use the sandbox join code, or rely on an approved template. |
 | Error `21211` | The `To` number is not valid E.164. |

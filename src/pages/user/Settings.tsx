@@ -5,6 +5,7 @@ import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
 import { PhoneVerification, isSamePhone } from "@/components/PhoneVerification";
 import { messageOf } from "@/hooks/use-load";
+import type { ReviewPage, ReviewResponse } from "@/lib/contracts";
 import { toast } from "sonner";
 import {
   Building2,
@@ -158,10 +159,19 @@ export default function Settings() {
     }
   };
 
+  const allReviews = async () => {
+    const reviews: ReviewResponse[] = [];
+    for (let page = 1; ; page++) {
+      const answer = await apiClient<ReviewPage>(`/reviews?page_size=100&page=${page}`);
+      reviews.push(...answer.items);
+      if (!answer.has_next) return reviews;
+    }
+  };
+
   const handleExportData = async () => {
     try {
       const [reviews, locations] = await Promise.all([
-        apiClient<unknown[]>("/reviews"),
+        allReviews(),
         apiClient<unknown[]>("/locations"),
       ]);
 

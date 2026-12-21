@@ -89,6 +89,51 @@ describe("GoogleProfile", () => {
     expect(screen.queryByText("Connected")).toBeNull();
   });
 
+  const link = { location_id: 7, location_name: "Main", google_location: "locations/1", google_title: "Shop" };
+  const synced = "2026-01-02T03:04:05Z";
+
+  it("does not offer synchronization while the server refuses it", async () => {
+    const fetchMock = mockApi(() => [200, status({ status: "connected", verified: true, review_sync_available: false, links: [link] })]);
+    render(<GoogleProfile />);
+    const button = await screen.findByRole("button", { name: "Sync not available" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Copying reviews from Google is not available yet/)).toBeInTheDocument();
+    expect(screen.getByText("Reviews were never synchronized")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["succeeded", synced, /^Reviews last synchronized on/],
+    ["failed", synced, /^The last review synchronization failed\. It last worked on/],
+    ["failed", null, /failed, and none has worked yet/],
+    ["running", null, /are being synchronized now/],
+  ])("describes a synchronization that %s", async (state, last, expected) => {
+    mockApi(() => [200, status({
+      status: "connected", verified: true, review_sync_available: true,
+      links: [{ ...link, reviews_sync_state: state, reviews_synced_at: last }],
+    })]);
+    render(<GoogleProfile />);
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it("does not synchronize over a dead connection", async () => {
+    mockApi(() => [200, status({ status: "needs_reconnect", review_sync_available: true, links: [link] })]);
+    render(<GoogleProfile />);
+    expect(await screen.findByRole("button", { name: "Sync reviews" })).toBeDisabled();
+    expect(screen.queryByText("Linked")).toBeNull();
+  });
+
+  it("shows no success if a synchronization fails", async () => {
+    const fetchMock = mockApi((url) => url.includes("/sync-reviews")
+      ? [503, { detail: "Not available", code: "GOOGLE_SYNC_DISABLED" }]
+      : [200, status({ status: "connected", verified: true, review_sync_available: true, links: [link] })]);
+    render(<GoogleProfile />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync reviews" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/google/status"))).toHaveLength(2));
+    expect(screen.getByText("Reviews were never synchronized")).toBeInTheDocument();
+  });
+
   const profiles = [{ name: "locations/1", title: "Shop", address: "", city: "" }];
   const linking = (own: { id: number; name: string }[], limit: number, links: unknown[] = []) =>
     mockApi((url) => {

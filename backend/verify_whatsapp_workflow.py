@@ -25,12 +25,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
+from fastapi import BackgroundTasks
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import selectinload
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
+from app.core import manual_reviews, whatsapp_outbox
 from app.core import whatsapp as whatsapp_core
 from app.core import twilio_security
 from app.core.whatsapp import normalize_phone_number
@@ -47,6 +49,7 @@ from app.models import (
 from app.core.subscription import get_entitlement
 from app.routers import reviews as reviews_router
 from app.routers import webhooks as webhooks_router
+from app.schemas.review import ManualReviewCreate
 
 # ---------------------------------------------------------------------------
 # Throwaway fixtures. None of these are real credentials or real phone numbers.
@@ -161,7 +164,9 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
         "sessionmaker": webhooks_router.AsyncSessionLocal,
         "send": webhooks_router.send_whatsapp_alert,
         "url": settings.TWILIO_WEBHOOK_URL,
-        "limits": (webhooks_router.enforce, reviews_router.enforce_ai),
+        "limits": (webhooks_router.enforce, reviews_router.enforce_ai, manual_reviews.limit_changes),
+        "enabled": settings.WHATSAPP_NOTIFICATIONS_ENABLED,
+        "outbox": whatsapp_outbox.AsyncSessionLocal,
     }
 
     settings.TWILIO_ACCOUNT_SID = FAKE_SID
@@ -169,13 +174,14 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
     settings.TWILIO_WHATSAPP_NUMBER = SENDER
     settings.TWILIO_CONTENT_SID = content_sid
     whatsapp_core._build_client = mock_twilio_transport()
-    webhooks_router.AsyncSessionLocal = sessionmaker
+    webhooks_router.AsyncSessionLocal = whatsapp_outbox.AsyncSessionLocal = sessionmaker
+    settings.WHATSAPP_NOTIFICATIONS_ENABLED = True
     settings.TWILIO_WEBHOOK_URL = None
 
     async def no_limit(*_):
         """The rate limiter needs the real database; pytest covers it."""
 
-    webhooks_router.enforce = reviews_router.enforce_ai = no_limit
+    webhooks_router.enforce = reviews_router.enforce_ai = manual_reviews.limit_changes = no_limit
 
     async def record_confirmation(recipient_phone: str, message_body: str, content_variables=None, content_sid=None):
         _confirmations.append({"recipient": recipient_phone, "body": message_body})
@@ -199,7 +205,9 @@ def patch_outbound(sessionmaker, *, content_sid: Optional[str] = FAKE_CONTENT_SI
         webhooks_router.AsyncSessionLocal = saved["sessionmaker"]
         webhooks_router.send_whatsapp_alert = saved["send"]
         settings.TWILIO_WEBHOOK_URL = saved["url"]
-        webhooks_router.enforce, reviews_router.enforce_ai = saved["limits"]
+        webhooks_router.enforce, reviews_router.enforce_ai, manual_reviews.limit_changes = saved["limits"]
+        settings.WHATSAPP_NOTIFICATIONS_ENABLED = saved["enabled"]
+        whatsapp_outbox.AsyncSessionLocal = saved["outbox"]
 
     return {"restore": restore}
 
@@ -245,7 +253,7 @@ async def seed(sessionmaker) -> Dict[str, Any]:
             business_id=business.id,
         )
         db.add(location)
-        db.add(WhatsAppSettings(business_id=business.id, phone_number=RECIPIENT))
+        db.add(WhatsAppSettings(business_id=business.id, phone_number=RECIPIENT, opted_in_phone=RECIPIENT))
         await db.commit()
 
         return {"user": user, "business": business, "location": location}
@@ -313,6 +321,26 @@ async def count_alerts(sessionmaker, state: Optional[str] = None) -> int:
             {"state": state} if state else {},
         )
         return int(result.scalar())
+async def add_review(sessionmaker, location_id: int, rating: int) -> int:
+    """Drive the real ``create_review``, then what the server does after its response."""
+    async with sessionmaker() as db:
+        # businesses must be eager loaded: it is read synchronously.
+        user = (await db.execute(select(User).options(selectinload(User.businesses)))).scalars().first()
+        req = ManualReviewCreate(
+            location_id=location_id,
+            reviewer_name=CUSTOMER,
+            rating=rating,
+            text=REVIEW_TEXT,
+            source="in_person",
+            not_from_google=True,
+        )
+        background = BackgroundTasks()
+        created = await reviews_router.create_review(
+            req, background, user.businesses[0], await get_entitlement(db, user), db)
+    await background()
+    return created.id
+
+
 async def test_outbound_alert(sessionmaker, business_id: int, location_id: int) -> Review:
     """Drive the real ``create_review`` so the outbound template payload is verified."""
     async def fake_reply(**kwargs):
@@ -330,20 +358,7 @@ async def test_outbound_alert(sessionmaker, business_id: int, location_id: int) 
     reviews_router.generate_ai_reply = fake_reply
     reviews_router.analyze_review_sentiment = fake_sentiment
     try:
-        async with sessionmaker() as db:
-            # businesses must be eager loaded: create_review reads it synchronously.
-            user_result = await db.execute(
-                select(User).options(selectinload(User.businesses))
-            )
-            user = user_result.scalars().first()
-            req = reviews_router.CreateManualReviewRequest(
-                location_id=location_id,
-                reviewer_name=CUSTOMER,
-                rating=1,
-                text=REVIEW_TEXT,
-            )
-            created = await reviews_router.create_review(req, user, await get_entitlement(db, user), db)
-            review_id = created.id
+        review_id = await add_review(sessionmaker, location_id, rating=1)
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
 
@@ -590,19 +605,7 @@ async def test_auto_mode_approval(sessionmaker, business_id: int, location_id: i
     reviews_router.generate_ai_reply = fake_reply
     reviews_router.analyze_review_sentiment = fake_sentiment
     try:
-        async with sessionmaker() as db:
-            user_result = await db.execute(
-                select(User).options(selectinload(User.businesses))
-            )
-            user = user_result.scalars().first()
-            req = reviews_router.CreateManualReviewRequest(
-                location_id=location_id,
-                reviewer_name=CUSTOMER,
-                rating=5,
-                text=REVIEW_TEXT,
-            )
-            created = await reviews_router.create_review(req, user, await get_entitlement(db, user), db)
-            review_id = created.id
+        review_id = await add_review(sessionmaker, location_id, rating=5)
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
 
@@ -622,19 +625,7 @@ async def test_auto_mode_approval(sessionmaker, business_id: int, location_id: i
     reviews_router.generate_ai_reply = fake_reply
     reviews_router.analyze_review_sentiment = fake_sentiment
     try:
-        async with sessionmaker() as db:
-            user_result = await db.execute(
-                select(User).options(selectinload(User.businesses))
-            )
-            user = user_result.scalars().first()
-            low_req = reviews_router.CreateManualReviewRequest(
-                location_id=location_id,
-                reviewer_name=CUSTOMER,
-                rating=2,
-                text=REVIEW_TEXT,
-            )
-            low_created = await reviews_router.create_review(low_req, user, await get_entitlement(db, user), db)
-            low_id = low_created.id
+        low_id = await add_review(sessionmaker, location_id, rating=2)
     finally:
         reviews_router.generate_ai_reply, reviews_router.analyze_review_sentiment = saved
 

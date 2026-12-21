@@ -10,10 +10,14 @@ from types import SimpleNamespace
 
 from app.core import ai, gemini_client
 from app.core.config import settings
-from app.routers.reviews import is_negative_review
+from app.core.review_metrics import is_negative
 
 
 _failures = []
+
+
+def is_negative_review(sentiment, rating):
+    return is_negative(SimpleNamespace(sentiment=sentiment, rating=rating, google_review_id=None))
 
 
 def check(label, condition):

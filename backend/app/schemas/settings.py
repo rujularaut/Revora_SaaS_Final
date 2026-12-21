@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 from typing import Optional
 
@@ -28,6 +30,8 @@ class WhatsAppSettingsUpdate(BaseModel):
     channel: Optional[str] = Field(default=None, max_length=50)
     frequency: Optional[str] = Field(default=None, max_length=50)
     alert_template: Optional[str] = Field(default=None, max_length=2000)
+    # True: the customer agrees to alerts on the number that is saved with this request.
+    alerts_enabled: Optional[bool] = None
 
 
 class WhatsAppSettingsResponse(BaseModel):
@@ -37,6 +41,10 @@ class WhatsAppSettingsResponse(BaseModel):
     channel: str
     frequency: str
     alert_template: Optional[str] = None
+    alerts_enabled: bool = False
+    opted_in_at: Optional[datetime] = None
+    # False: no message is sent at the moment, whatever the customer chose.
+    alerts_available: bool = False
 
     class Config:
         from_attributes = True

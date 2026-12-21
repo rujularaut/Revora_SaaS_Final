@@ -221,8 +221,12 @@ async def generate_reply(
     )
     output, usage = await _generate_structured(prompt, _ReplyOutput)
     _log_usage("reply", usage)
+    # PostgreSQL cannot store NUL characters.
+    reply = output.reply.replace("\x00", "").strip()
+    if not reply:
+        raise GeminiError("Gemini returned an empty reply.")
     return ReplyResult(
-        reply=output.reply.strip(),
+        reply=reply,
         model=get_gemini_model(),
         tone=canonical_tone,
         usage=usage,

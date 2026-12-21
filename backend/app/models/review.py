@@ -1,11 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, TYPE_CHECKING
 from sqlalchemy import (
-    CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
-    UniqueConstraint, and_, func, not_, or_,
+    CheckConstraint, Date, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
+    UniqueConstraint, and_, case, func, not_, or_,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, selectinload
 from app.models.base import TimeStampedModel
 
 if TYPE_CHECKING:
@@ -47,6 +47,15 @@ class Review(TimeStampedModel):
             "AND google_review_id IS NOT NULL AND google_posting_attempted_at IS NOT NULL)",
             name="ck_reviews_google_posting",
         ),
+        # The form sends the same id again if it repeats a request, so a review is saved once.
+        UniqueConstraint("business_id", "manual_request_id", name="uq_reviews_manual_request"),
+        CheckConstraint(
+            "(manual_source IS NULL OR manual_source IN "
+            "('in_person', 'phone', 'email', 'message', 'feedback_form', 'other')) "
+            "AND (google_review_id IS NULL OR "
+            "(manual_source IS NULL AND manual_date IS NULL AND manual_request_id IS NULL))",
+            name="ck_reviews_manual",
+        ),
     )
 
     reviewer_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -76,6 +85,13 @@ class Review(TimeStampedModel):
     whatsapp_action: Mapped[Optional[str]] = mapped_column(String(20), default=None, nullable=True)
     # Canonical lifecycle: WAITING -> APPROVED | EDITING -> EDITED | SKIPPED.
     action_status: Mapped[str] = mapped_column(String(20), default="WAITING", nullable=False)
+
+    # --- Added by the customer. Always empty for a review from Google ------------
+    # Where the customer got it; NULL for reviews that were added before this was asked.
+    manual_source: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # When it was given, as entered. `created_at` is when it was added.
+    manual_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    manual_request_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
 
     # --- Google: what Google says. Only synchronization writes these -------------
     # All empty for a review that did not come from Google.
@@ -116,6 +132,11 @@ class Review(TimeStampedModel):
         "WhatsAppReviewAlert", back_populates="review", cascade="all, delete-orphan"
     )
 
+    @classmethod
+    def with_details(cls):
+        """Loader options for everything that is shown about a review, without a query for each."""
+        return selectinload(cls.location), selectinload(cls.whatsapp_alerts)
+
     # Usable on a review and in a query, so that counts and lists always agree.
 
     @hybrid_property
@@ -145,7 +166,7 @@ class Review(TimeStampedModel):
         was found on Google, and not one that Google still moderates or has rejected."""
         return self.google_posting_status == "POSTED" and self.google_reply_state in (None, "APPROVED")
 
-    @property
+    @hybrid_property
     def reply_stage(self) -> str:
         """Where the reply is, in one word for every page. Only PUBLISHED and REPLIED_ON_GOOGLE
         are public; an approval in TickReply publishes nothing."""
@@ -164,9 +185,25 @@ class Review(TimeStampedModel):
             return "REJECTED"
         return self.action_status or "WAITING"
 
+    @reply_stage.inplace.expression
+    @classmethod
+    def _reply_stage(cls):
+        # Keep in step with the property above; tests/test_product_honesty.py compares them.
+        state, posting = cls.google_reply_state, cls.google_posting_status
+        return case(
+            (and_(posting == "POSTED", or_(state.is_(None), state == "APPROVED")), "PUBLISHED"),
+            (or_(state == "PENDING", posting == "PENDING"), "UNCONFIRMED"),
+            (cls.has_google_reply, "REPLIED_ON_GOOGLE"),
+            (posting == "FAILED", "FAILED"),
+            (and_(state == "REJECTED", or_(posting == "POSTED", cls.action_status == "WAITING")), "REJECTED"),
+            else_=func.coalesce(func.nullif(cls.action_status, ""), "WAITING"),
+        )
+
     @property
     def shown_date(self) -> str:
         """Manual reviews are stored with "Just now", which is only true for a moment."""
+        if self.manual_date:
+            return f"{self.manual_date.day} {self.manual_date:%b %Y}"
         if self.review_date and self.review_date != "Just now":
             return self.review_date
         return f"{self.received_at.day} {self.received_at:%b %Y}"

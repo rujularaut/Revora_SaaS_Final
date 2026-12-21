@@ -21,7 +21,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,6 +64,10 @@ KIND_EMPTY = "EMPTY"
 KIND_MEDIA = "MEDIA"
 KIND_INVALID_SENDER = "INVALID_SENDER"
 KIND_DUPLICATE = "DUPLICATE"
+KIND_STOP = "STOP"
+
+#: As a whole message. Never saved as a reply, also if we just asked for one.
+STOP_WORDS = ("STOP", "STOPALL", "UNSUBSCRIBE")
 
 MAX_EDIT_REPLY_CHARS = 4000
 
@@ -209,6 +213,19 @@ async def handle_incoming_message(db: AsyncSession, incoming: Dict[str, Any]) ->
 
     if kind == KIND_EMPTY:
         return InboundOutcome(kind=kind, reason="empty_message")
+
+    if kind == KIND_TEXT and (incoming.get("body") or "").strip().upper() in STOP_WORDS:
+        await db.execute(
+            update(WhatsAppSettings)
+            .where(WhatsAppSettings.opted_in_phone == sender)
+            .values(opted_in_phone=None, opted_in_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        return InboundOutcome(
+            kind=KIND_STOP,
+            handled=True,
+            reply_text="WhatsApp alerts are turned off for this number. You can turn them on again in TickReply.",
+        )
 
     if kind == KIND_UNKNOWN:
         logger.info("WhatsApp inbound ignored: unrecognised quick-reply payload.")

@@ -1,18 +1,16 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate, Navigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate, Navigate } from "react-router-dom";
 import { PlanNotice } from "@/components/billing/PlanNotice";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api";
-import type { ReviewResponse } from "@/lib/contracts";
-import { NEEDS_DECISION } from "@/lib/reply-stage";
+import type { ReviewPage } from "@/lib/contracts";
 import { LogOut, Menu, X, Search, Bell, AlertTriangle, Loader2, type LucideIcon } from "lucide-react";
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; }
 
-/** Cap on rows rendered inside the bell dropdown. */
-const MAX_VISIBLE_NOTIFICATIONS = 5;
-const ALERTS_PATH = "/app/alerts";
+/** Only the newest few that still need a decision; the server counts the others. */
+const NOTIFICATIONS = "/reviews/alerts/negative?undecided=true&page_size=5";
 
 function truncate(text: string, max: number) {
   const clean = (text || "").replace(/\s+/g, " ").trim();
@@ -27,32 +25,33 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
   // The bell and the search are about a user's own reviews, so administrators have neither.
   const isUserDashboard = brandSuffix !== "Admin";
 
-  const [unresolved, setUnresolved] = useState<ReviewResponse[]>([]);
-  const [bellLoading, setBellLoading] = useState(false);
+  // null: not loaded, which must not look like "nothing there".
+  const [unresolved, setUnresolved] = useState<ReviewPage | null>(null);
   const [bellFailed, setBellFailed] = useState(false);
+  const latestRequest = useRef(0);
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
 
   const refreshNotifications = useCallback(async () => {
     if (!isUserDashboard) return;
+    const request = ++latestRequest.current;
+    setBellFailed(false);
     try {
-      setBellLoading(true);
-      const data = await apiClient<ReviewResponse[]>("/reviews/alerts/negative");
-      setUnresolved((data || []).filter((r) => NEEDS_DECISION.includes(r.reply_stage)));
-      setBellFailed(false);
+      const data = await apiClient<ReviewPage>(NOTIFICATIONS);
+      if (request === latestRequest.current) setUnresolved(data);
     } catch {
       // Never surface a toast here: a failing bell must not disturb the dashboard.
-      setUnresolved([]);
+      if (request !== latestRequest.current) return;
+      setUnresolved(null);
       setBellFailed(true);
-    } finally {
-      setBellLoading(false);
     }
   }, [isUserDashboard]);
 
-  // Refresh on mount, and again whenever the user lands back on the dashboard.
+  // Refresh on every page, when the bell is opened, and whenever the user lands back on the dashboard.
+  const { pathname } = useLocation();
   useEffect(() => {
     refreshNotifications();
-  }, [refreshNotifications]);
+  }, [refreshNotifications, pathname]);
 
   useEffect(() => {
     if (!isUserDashboard) return;
@@ -78,18 +77,15 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
     };
   }, [bellOpen]);
 
-  const closeBell = () => setBellOpen(false);
-  const goToAlerts = () => {
-    closeBell();
-    nav(ALERTS_PATH);
+  const goTo = (path: string) => {
+    setBellOpen(false);
+    nav(path);
   };
 
-  const notificationCount = unresolved.length;
-  const visible = unresolved.slice(0, MAX_VISIBLE_NOTIFICATIONS);
-  // A number of Google reviews is a total, and those are not available (see
+  const visible = unresolved?.items ?? [];
+  // null for Google reviews, whose number is not available (see
   // backend/app/core/review_metrics.py): then the bell only says that there is something.
-  const countable = !unresolved.some((r) => r.from_google);
-  const badgeLabel = notificationCount > 99 ? "99+" : String(notificationCount);
+  const count = unresolved?.total ?? null;
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -166,19 +162,22 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
           {isUserDashboard && <div className="relative" ref={bellRef}>
             <button
               type="button"
-              onClick={() => setBellOpen((v) => !v)}
-              aria-label={notificationCount > 0 ? "Notifications, some need attention" : "Notifications"}
+              onClick={() => {
+                if (!bellOpen) refreshNotifications();
+                setBellOpen(!bellOpen);
+              }}
+              aria-label={visible.length > 0 ? "Notifications, some need attention" : "Notifications"}
               aria-expanded={bellOpen}
               aria-haspopup="true"
               className="p-1.5 rounded-md hover:bg-secondary relative"
             >
               <Bell className="size-4" />
-              {notificationCount > 0 && !countable && (
+              {visible.length > 0 && count === null && (
                 <span data-testid="bell-dot" className="absolute top-0.5 right-0.5 size-2 rounded-full bg-destructive" />
               )}
-              {notificationCount > 0 && countable && (
+              {visible.length > 0 && count !== null && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-semibold leading-4 text-center">
-                  {badgeLabel}
+                  {count > 99 ? "99+" : count}
                 </span>
               )}
             </button>
@@ -191,20 +190,20 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
               >
                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-border">
                   <span className="text-sm font-semibold">Notifications</span>
-                  {notificationCount > 0 && countable && (
-                    <span className="text-xs text-muted-foreground">{notificationCount} waiting</span>
+                  {visible.length > 0 && count !== null && (
+                    <span className="text-xs text-muted-foreground">{count} waiting</span>
                   )}
                 </div>
 
-                {bellLoading && unresolved.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    Loading…
-                  </div>
-                ) : bellFailed ? (
+                {bellFailed ? (
                   <div className="px-4 py-6 text-center space-y-1">
                     <div className="text-sm font-medium">Could not load notifications</div>
                     <button type="button" onClick={refreshNotifications} className="text-xs underline text-muted-foreground">Try again</button>
+                  </div>
+                ) : unresolved === null ? (
+                  <div className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    Loading…
                   </div>
                 ) : visible.length === 0 ? (
                   <div className="px-4 py-6 text-center space-y-0.5">
@@ -217,7 +216,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
                       <li key={review.id}>
                         <button
                           type="button"
-                          onClick={goToAlerts}
+                          onClick={() => goTo(`/app/reviews?review=${review.id}`)}
                           className="w-full text-left px-4 py-3 hover:bg-secondary/60 transition-colors"
                         >
                           <div className="flex items-start gap-2">
@@ -247,7 +246,7 @@ export function DashboardShell({ items, brandSuffix }: { items: NavItem[]; brand
                   <div className="border-t border-border p-2">
                     <button
                       type="button"
-                      onClick={goToAlerts}
+                      onClick={() => goTo("/app/alerts")}
                       className="w-full rounded-md px-3 py-1.5 text-sm font-medium hover:bg-secondary transition-colors"
                     >
                       View all alerts

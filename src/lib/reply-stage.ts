@@ -11,7 +11,7 @@ export const REPLY_STAGES: Record<ReplyStage, { label: string; tone: string; not
   REPLIED_ON_GOOGLE: { label: "Has a reply on Google", tone: "neutral", note: "This reply is public. It was not published by TickReply." },
   PUBLISHED: { label: "Posted", tone: "posted", note: "Published by TickReply and confirmed by Google." },
   REJECTED: { label: "Rejected by Google", tone: "failed", note: "Google rejected the reply. It is not public." },
-  FAILED: { label: "Not published", tone: "failed", note: "Publishing failed. The reply is not on Google." },
+  FAILED: { label: "Publishing failed", tone: "failed", note: "The reply is not on Google." },
 };
 
 /** Something still has to be decided by the user. */

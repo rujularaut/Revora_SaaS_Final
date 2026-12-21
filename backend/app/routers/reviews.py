@@ -1,21 +1,20 @@
 import asyncio
 import logging
-import re
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, func, not_, or_, select
-from sqlalchemy.orm import selectinload
 
+from app.core import manual_reviews, whatsapp_outbox
 from app.core.database import get_db
+from app.core.exceptions import coded_error
 from app.core.review_metrics import sentiment_label
 from app.core.ai import analyze_review_sentiment, generate_ai_reply
 from app.core.config import settings
 from app.core.rate_limit import enforce_ai
 from app.core.review_decisions import AlreadyPublished, NoReplyText, close_alerts, decide
-from app.core.whatsapp import normalize_phone_number, send_whatsapp_alert
 from app.core.subscription import (
     Entitlement, count_reviews, lock_business, locations_in_plan, require_location, require_room_for_review,
 )
@@ -25,14 +24,12 @@ from app.models.user import User
 from app.models.business import Business
 from app.models.location import Location
 from app.models.review import Review
-from app.models.settings import AISettings, WhatsAppSettings
-from app.models.whatsapp_alert import (
-    ALERT_EXPIRED,
-    ALERT_OPEN,
-    WhatsAppReviewAlert,
-)
+from app.models.settings import AISettings
+from app.models.whatsapp_alert import ACCEPTED, CANCELLED, DELIVERED, FAILED, QUEUED, SENDING, UNKNOWN
 from app.schemas.ids import RowId
-from app.schemas.review import ReviewActionUpdate, ReviewResponse
+from app.schemas.review import (
+    AlertDelivery, ManualReviewCreate, ManualReviewUpdate, ReviewActionUpdate, ReviewPage, ReviewResponse,
+)
 
 router = APIRouter(prefix="/reviews", tags=["Reviews & Inbox"])
 
@@ -44,12 +41,28 @@ class BulkReviewActionRequest(BaseModel):
     action: Literal["YES", "SKIP"]
 
 
-class CreateManualReviewRequest(BaseModel):
-    location_id: RowId
-    reviewer_name: str = Field(min_length=2, max_length=255)
-    rating: int = Field(ge=1, le=5)
-    text: Optional[str] = Field(default="", max_length=5000)
-    review_date: Optional[str] = Field(default="Just now", max_length=100)
+def get_business(current_user: User = Depends(get_current_user)) -> Business:
+    """The signed-in user's own business; the only source of tenant identity here."""
+    if not current_user.businesses:
+        raise HTTPException(status_code=400, detail="No business associated with this user.")
+    return current_user.businesses[0]
+
+
+_DELIVERY = {QUEUED: "queued", SENDING: "queued", ACCEPTED: "accepted", DELIVERED: "delivered", FAILED: "failed",
+             UNKNOWN: "unknown", CANCELLED: "not_sent"}
+#: Everything that still asks something of the customer; NEEDS_DECISION in src/lib/reply-stage.ts.
+UNDECIDED_STAGES = ("WAITING", "EDITING", "REJECTED", "FAILED")
+
+
+def _alert_delivery(r: Review) -> Optional[AlertDelivery]:
+    if not r.whatsapp_alerts:
+        return None
+    alert = max(r.whatsapp_alerts, key=lambda a: a.id)
+    return AlertDelivery(
+        status=_DELIVERY[alert.delivery_status],
+        reason=alert.error_code if alert.delivery_status == CANCELLED else None,
+        at=alert.delivered_at or alert.sent_at,
+    )
 
 
 def map_review_to_response(r: Review) -> ReviewResponse:
@@ -89,267 +102,239 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         from_google=r.google_review_id is not None,
         reply_stage=r.reply_stage,
         google_reply_text=r.google_reply_text,
+        google_reply_violation=r.google_reply_violation,
+        google_synced_at=r.google_synced_at,
+        manual_source=r.manual_source,
+        manual_date=r.manual_date,
+        added_at=r.created_at,
+        whatsapp_alert=_alert_delivery(r),
     )
 
 
-def render_alert_template(template: str, **values: str) -> str:
-    """Fill in {name} placeholders. Not str.format: users write these templates, and its
-    format specs (such as a huge padding width) could exhaust the server's memory."""
-    return re.sub(r"\{(\w+)\}", lambda match: values.get(match.group(1), match.group(0)), template)
+async def _page_of(db: AsyncSession, matching: list, page: int, page_size: int, *order: Any) -> ReviewPage:
+    # One more than asked for shows whether there is a next page.
+    found = list((await db.execute(
+        select(Review)
+        .where(*matching)
+        .options(*Review.with_details())
+        .order_by(*order, Review.received_at.desc(), Review.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size + 1)
+    )).scalars())
+
+    countable = settings.GOOGLE_REVIEW_AGGREGATION_ALLOWED or not await db.scalar(
+        select(select(Review.id).where(*matching, Review.google_review_id.is_not(None)).exists()))
+    return ReviewPage(
+        items=[map_review_to_response(r) for r in found[:page_size]],
+        page=page,
+        page_size=page_size,
+        has_next=len(found) > page_size,
+        total=await db.scalar(select(func.count()).select_from(Review).where(*matching)) if countable else None,
+    )
 
 
-def is_negative_review(sentiment: str, rating: int) -> bool:
-    return sentiment == "Negative" or rating <= 2
-
-
-@router.get("", response_model=List[ReviewResponse])
+@router.get("", response_model=ReviewPage)
 async def list_reviews(
     search: Optional[str] = Query(None, max_length=200, description="Search reviewer name or review text"),
     sentiment: Optional[str] = Query(None, description="Filter by sentiment: Positive, Neutral, Negative"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by reply status: Posted, Pending, Waiting, Skipped"),
     stage: Optional[str] = Query(
-        None, pattern=r"^[A-Z_]+(,[A-Z_]+)*$", description="Filter by one or more reply stages, such as WAITING,EDITING"),
+        None, pattern=r"^[A-Z_]+(,[A-Z_]+)*$", max_length=200,
+        description="Filter by one or more reply stages, such as WAITING,EDITING"),
     location_id: Optional[RowId] = Query(None, description="Filter by specific location ID"),
+    rating: Optional[int] = Query(None, ge=1, le=5, description="Filter by number of stars"),
+    source: Optional[Literal["google", "manual"]] = Query(None, description="Filter by where the review is from"),
+    page: int = Query(1, ge=1, le=1_000_000),
+    page_size: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    List all reviews belonging to the current user's business with search and filtering.
+    One page of the reviews of the current user's business, the newest first, with search and filtering.
     """
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
-        return []
+        return ReviewPage(items=[], page=page, page_size=page_size, has_next=False, total=0)
 
-    stmt = (
-        select(Review)
-        .where(Review.business_id == business.id)
-        .options(selectinload(Review.location))
-        .order_by(Review.received_at.desc(), Review.id.desc())
-    )
-
+    matching = [Review.business_id == business.id]
     if location_id:
-        stmt = stmt.where(Review.location_id == location_id)
+        matching.append(Review.location_id == location_id)
+    if rating:
+        matching.append(Review.rating == rating)
+    if source:
+        matching.append(Review.google_review_id.is_(None) if source == "manual" else Review.google_review_id.is_not(None))
 
-    if search and search.strip():
-        term = f"%{search.strip()}%"
-        stmt = stmt.where(or_(Review.reviewer_name.ilike(term), Review.text.ilike(term)))
+    # PostgreSQL has no NUL characters, so there is nothing to find with one.
+    term = (search or "").replace("\x00", "").strip()
+    if term:
+        matching.append(or_(
+            Review.reviewer_name.icontains(term, autoescape=True), Review.text.icontains(term, autoescape=True)))
 
     if sentiment and sentiment.lower() != "all":
-        stmt = stmt.where(Review.sentiment.ilike(sentiment), Review.google_review_id.is_(None))
+        matching += [func.lower(Review.sentiment) == sentiment.lower(), Review.google_review_id.is_(None)]
 
     if status_filter and status_filter.lower() != "all":
         if status_filter.lower() == "new":
-            stmt = stmt.where(Review.awaiting_reply)
+            matching.append(Review.awaiting_reply)
         elif status_filter.lower() == "replied":
             # On Google and public, whoever wrote it.
-            stmt = stmt.where(Review.has_google_reply, func.coalesce(Review.google_reply_state, "") != "PENDING")
+            matching += [Review.has_google_reply, func.coalesce(Review.google_reply_state, "") != "PENDING"]
         elif status_filter.lower() == "pending approval":
-            stmt = stmt.where(Review.reply_status.in_(["Waiting", "Pending"]), not_(Review.has_google_reply))
+            matching += [Review.reply_status.in_(["Waiting", "Pending"]), not_(Review.has_google_reply)]
         else:
-            stmt = stmt.where(Review.reply_status.ilike(status_filter))
+            matching.append(func.lower(Review.reply_status) == status_filter.lower())
 
-    result = await db.execute(stmt)
-    reviews = result.scalars().all()
     if stage:
-        reviews = [r for r in reviews if r.reply_stage in stage.split(",")]
-    return [map_review_to_response(r) for r in reviews]
+        matching.append(Review.reply_stage.in_(stage.split(",")))
+
+    return await _page_of(db, matching, page, page_size)
 
 
 @router.post("", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
 async def create_review(
-    req: CreateManualReviewRequest,
-    current_user: User = Depends(get_current_user),
+    req: ManualReviewCreate,
+    background: BackgroundTasks,
+    business: Business = Depends(get_business),
     entitlement: Entitlement = Depends(require_plan),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Create a new customer review (from Google Sync or test input) with dynamic AI reply drafting.
+    Add a review that the business received itself, with a drafted reply. Reviews from Google
+    never come this way: see app/core/manual_reviews.py. If the AI cannot write the draft, the review
+    is saved without one and `ai_status` is "failed"; regenerate-ai tries again. The answer does not wait for the
+    WhatsApp alert; `whatsapp_alert` of the review shows later what became of it.
     """
-    business = current_user.businesses[0] if current_user.businesses else None
-    if not business:
-        raise HTTPException(status_code=400, detail="No business associated with this user.")
-
-    # Validate location
-    loc_stmt = select(Location).where(Location.id == req.location_id, Location.business_id == business.id)
-    loc_res = await db.execute(loc_stmt)
-    location = loc_res.scalar_one_or_none()
-    if not location:
-        raise HTTPException(status_code=404, detail="Specified business location not found.")
+    manual_reviews.refuse_google_content(req)
+    location = await manual_reviews.own_location(db, business.id, req.location_id)
+    if repeated := await manual_reviews.saved_before(db, business.id, req):
+        return map_review_to_response(repeated)
     await require_location(db, entitlement, business.id, location.id)
     await require_room_for_review(db, entitlement, business.id)
+    ai_settings = await _ai_settings(db, business.id)
 
     await db.commit()  # Hold no transaction while the limiter and the AI answer
+    await manual_reviews.limit_changes(business.id)
     await enforce_ai(business.id)
-
-    # Get AI settings for voice
-    ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
-    ai_res = await db.execute(ai_stmt)
-    ai_settings = ai_res.scalar_one_or_none()
-    tone = ai_settings.default_tone if ai_settings else "Warm"
-    custom_instructions = ai_settings.custom_instructions if ai_settings else None
-    language_preference = ai_settings.language_preference if ai_settings else "Auto-detect"
 
     # Reply and sentiment calls are independent; each facade has its own fallback.
     ai_result, sentiment_result = await asyncio.gather(
         generate_ai_reply(
-            review_text=req.text or "",
+            review_text=req.text,
             rating=req.rating,
             customer_name=req.reviewer_name,
-            tone=tone,
             business_name=business.name,
-            custom_instructions=custom_instructions,
-            language_preference=language_preference,
+            template_fallback=False,
+            **ai_settings,
         ),
-        analyze_review_sentiment(review_text=req.text or "", rating=req.rating),
+        analyze_review_sentiment(review_text=req.text, rating=req.rating),
     )
-    ai_draft = ai_result["reply"]
-    sentiment = sentiment_result.sentiment
 
-    initials = "".join([part[0].upper() for part in req.reviewer_name.split()[:2]]) or "CU"
+    # Again and locked: others may have been added while the AI was writing.
+    await lock_business(db, business.id)
+    if repeated := await manual_reviews.saved_before(db, business.id, req):
+        return map_review_to_response(repeated)
+    location = await manual_reviews.own_location(db, business.id, req.location_id, lock=True)
+    await require_room_for_review(db, entitlement, business.id)
 
-    # Check auto-reply mode.
-    # Google Business Profile posting is not implemented, so "Auto" records a LOCAL
-    # approval of the AI draft only. It must mirror the manual YES path exactly
-    # (reviews.perform_review_action) and must never claim the reply was published.
-    auto_reply = location.auto_reply_mode == "Auto" and req.rating >= 4
-    user_action = "YES" if auto_reply else "Pending"
-    reply_status = "Approved" if auto_reply else "Waiting"
-    action_status = "APPROVED" if auto_reply else "WAITING"
-    google_posting_status = "NOT_CONNECTED"
-
-    review = Review(
-        reviewer_name=req.reviewer_name.strip(),
-        avatar_initials=initials,
-        rating=req.rating,
-        text=req.text or "",
-        review_date=req.review_date or "Just now",
-        sentiment=sentiment,
-        ai_draft=ai_draft,
-        user_action=user_action,
-        reply_status=reply_status,
-        action_status=action_status,
-        google_posting_status=google_posting_status,
-        final_reply_text=ai_draft if auto_reply else None,
-        ai_engine=ai_result.get("engine"),
-        ai_model=ai_result.get("model"),
-        ai_tone=ai_result.get("tone"),
-        ai_status=ai_result.get("status"),
-        ai_generated_at=datetime.now(timezone.utc),
+    # "Auto" records a LOCAL approval of the draft, exactly as a manual YES does. Nothing is
+    # published, and the review must never claim that it was. Without a draft there is nothing to approve.
+    auto_reply = location.auto_reply_mode == "Auto" and req.rating >= 4 and bool(ai_result["reply"])
+    review = manual_reviews.new_review(
+        req,
+        business.id,
+        sentiment=sentiment_result.sentiment,
         sentiment_source=sentiment_result.source,
         sentiment_score=sentiment_result.score,
         sentiment_confidence=sentiment_result.confidence,
-        location_id=location.id,
-        business_id=business.id,
+        user_action="YES" if auto_reply else "Pending",
+        reply_status="Approved" if auto_reply else "Waiting",
+        action_status="APPROVED" if auto_reply else "WAITING",
+        google_posting_status="NOT_CONNECTED",
+        final_reply_text=ai_result["reply"] if auto_reply else None,
+        **_draft_values(ai_result),
     )
-    # Again and locked: others may have been added while the AI was writing.
-    await lock_business(db, business.id)
-    await require_room_for_review(db, entitlement, business.id)
-    await count_reviews(db, business.id, 1)
+    alert = await whatsapp_outbox.queue_alert(db, review)
     db.add(review)
-
-    if is_negative_review(sentiment, req.rating):
-        # Fetch business WhatsAppSettings phone or user phone
-        wa_stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
-        wa_res = await db.execute(wa_stmt)
-        wa_settings = wa_res.scalar_one_or_none()
-
-        configured_phone = (
-            wa_settings.phone_number if wa_settings and wa_settings.phone_number else current_user.phone
-        )
-        # Normalize up-front so an unset/placeholder number is skipped instead of dialed.
-        target_phone = normalize_phone_number(configured_phone)
-        if wa_settings and wa_settings.alert_template:
-            alert_msg = render_alert_template(
-                wa_settings.alert_template,
-                location=location.name,
-                customer=req.reviewer_name,
-                rating=str(req.rating),
-                review_text=req.text or "No review text",
-                ai_reply=ai_draft,
-            )
-        else:
-            alert_msg = (
-                f"🚨 TICKREPLY URGENT REVIEW ALERT 🚨\n"
-                f"Location: {location.name}\n"
-                f"Customer: {req.reviewer_name}\n"
-                f"Rating: {'⭐' * req.rating} ({req.rating}/5)\n"
-                f"Review: \"{req.text or 'No review text'}\"\n"
-                f"Suggested AI Draft: {ai_draft}"
-            )
-        if not target_phone:
-            logger.info(
-                "Skipped negative-review WhatsApp alert for location %s (business %s): "
-                "no valid alert phone is configured.",
-                location.id,
-                business.id,
-            )
-        else:
-            # Best-effort dispatch: a WhatsApp problem must never roll back the review
-            # that was just created. Only provider metadata is logged - never the
-            # recipient number, the message body or the review text.
-            #
-            # `flush()` first so the review has an id to attach the alert to. The alert
-            # row is what lets an inbound YES / EDIT / SKIP resolve back to this exact
-            # review without putting any internal id in the visible message.
-            try:
-                await db.flush()
-                alert_row = WhatsAppReviewAlert(
-                    review_id=review.id,
-                    business_id=business.id,
-                    recipient_phone=target_phone,
-                    alert_state=ALERT_OPEN,
-                )
-                db.add(alert_row)
-                await db.flush()
-
-                # {{1}} location, {{2}} customer, {{3}} rating, {{4}} review text,
-                # {{5}} Gemini reply. These are used only when a ContentSid is
-                # configured; otherwise send_whatsapp_alert falls back to a free-form
-                # body, which is what the Twilio sandbox expects.
-                wa_result = await send_whatsapp_alert(
-                    recipient_phone=target_phone,
-                    message_body=alert_msg,
-                    content_variables={
-                        "1": location.name,
-                        "2": req.reviewer_name,
-                        "3": str(req.rating),
-                        "4": (req.text or "No review text"),
-                        "5": ai_draft,
-                    },
-                )
-                if wa_result.get("status") == "sent":
-                    alert_row.twilio_message_sid = wa_result.get("sid")
-                    alert_row.sent_at = datetime.now(timezone.utc)
-                else:
-                    # Nothing was delivered, so leave no phantom open conversation.
-                    alert_row.alert_state = ALERT_EXPIRED
-                await db.flush()
-
-                logger.info(
-                    "Negative-review WhatsApp alert for location %s (business %s) -> "
-                    "status=%s provider=%s sid=%s",
-                    location.id,
-                    business.id,
-                    wa_result.get("status"),
-                    wa_result.get("provider"),
-                    wa_result.get("sid") or "n/a",
-                )
-            except Exception as err:
-                logger.warning(
-                    "Negative-review WhatsApp alert for location %s (business %s) "
-                    "failed unexpectedly (%s).",
-                    location.id,
-                    business.id,
-                    type(err).__name__,  # The full error can quote the review or the number
-                )
-
+    await count_reviews(db, business.id, 1)
     await db.commit()
-    await db.refresh(review)
+    if alert is not None:
+        background.add_task(whatsapp_outbox.deliver, alert.id)
 
-    # Reload with location relationship
-    reloaded_stmt = select(Review).where(Review.id == review.id).options(selectinload(Review.location))
-    reloaded_res = await db.execute(reloaded_stmt)
-    return map_review_to_response(reloaded_res.scalar_one())
+    review = (await db.execute(
+        select(Review).where(Review.id == review.id).options(*Review.with_details())
+    )).scalar_one()
+    return map_review_to_response(review)
+
+
+async def _ai_settings(db: AsyncSession, business_id: int) -> Dict[str, Optional[str]]:
+    row = (await db.execute(select(AISettings).where(AISettings.business_id == business_id))).scalar_one_or_none()
+    return {
+        "tone": row.default_tone if row else "Warm",
+        "custom_instructions": row.custom_instructions if row else None,
+        "language_preference": row.language_preference if row else "Auto-detect",
+    }
+
+
+def _draft_values(ai_result: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "ai_draft": ai_result["reply"],
+        "ai_engine": ai_result.get("engine"),
+        "ai_model": ai_result.get("model"),
+        "ai_tone": ai_result.get("tone"),
+        "ai_status": ai_result.get("status"),
+        "ai_generated_at": datetime.now(timezone.utc) if ai_result["reply"] else None,
+    }
+
+
+@router.get("/{review_id}", response_model=ReviewResponse)
+async def get_review(
+    review_id: RowId,
+    business: Business = Depends(get_business),
+    db: AsyncSession = Depends(get_db),
+):
+    review = (await db.execute(
+        select(Review)
+        .where(Review.id == review_id, Review.business_id == business.id)
+        .options(*Review.with_details())
+    )).scalar_one_or_none()
+    if review is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    return map_review_to_response(review)
+
+
+@router.put("/{review_id}", response_model=ReviewResponse)
+async def update_review(
+    review_id: RowId,
+    req: ManualReviewUpdate,
+    business: Business = Depends(get_business),
+    entitlement: Entitlement = Depends(require_plan),
+    db: AsyncSession = Depends(get_db),
+):
+    """Correct a review that was added manually. The reply and the decision about it stay."""
+    manual_reviews.refuse_google_content(req)
+    await manual_reviews.limit_changes(business.id)
+    # The location before the review, as a synchronization locks them.
+    location = await manual_reviews.own_location(db, business.id, req.location_id, lock=True)
+    review = await manual_reviews.own_manual_review(db, business.id, review_id)
+    for location_id in {review.location_id, location.id}:
+        await require_location(db, entitlement, business.id, location_id)
+    manual_reviews.apply(review, req)
+    review.location = location
+    await db.commit()
+    return map_review_to_response(review)
+
+
+@router.delete("/{review_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_review(
+    review_id: RowId,
+    business: Business = Depends(get_business),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a review that was added manually. This needs no running plan, and it does not give
+    the monthly allowance back: see count_reviews."""
+    await manual_reviews.limit_changes(business.id)
+    await db.delete(await manual_reviews.own_manual_review(db, business.id, review_id))
+    await db.commit()
 
 
 @router.put("/{review_id}/action", response_model=ReviewResponse)
@@ -371,7 +356,7 @@ async def perform_review_action(
     stmt = (
         select(Review)
         .where(Review.id == review_id, Review.business_id == business.id)
-        .options(selectinload(Review.location))
+        .options(*Review.with_details())
         .with_for_update()
     )
     result = await db.execute(stmt)
@@ -472,6 +457,15 @@ async def perform_bulk_review_action(
     }
 
 
+def _basis_of_draft(r: Review) -> tuple:
+    """What a draft answers, and what was decided about it."""
+    return r.reviewer_name, r.rating, r.text, r.action_status, r.final_reply_text, r.google_posting_status
+
+
+def _draft_of(r: Review) -> tuple:
+    return r.ai_draft, r.ai_status, r.ai_generated_at
+
+
 @router.post("/{review_id}/regenerate-ai", response_model=ReviewResponse)
 async def regenerate_ai_reply(
     review_id: RowId,
@@ -480,13 +474,14 @@ async def regenerate_ai_reply(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Generate an alternate AI reply for a specific review based on AI voice settings.
+    Generate an alternate AI reply for a specific review based on AI voice settings. If that fails,
+    the review stays as it is. Of two requests at once, the first draft that is saved counts for both.
     """
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(Review).where(Review.id == review_id, Review.business_id == business.id).options(selectinload(Review.location))
+    stmt = select(Review).where(Review.id == review_id, Review.business_id == business.id).options(*Review.with_details())
     res = await db.execute(stmt)
     review = res.scalar_one_or_none()
 
@@ -502,60 +497,68 @@ async def regenerate_ai_reply(
                 "code": "GOOGLE_REVIEW_AI_DISABLED",
             },
         )
+    ai_settings = await _ai_settings(db, business.id)
+    before, draft_before = _basis_of_draft(review), _draft_of(review)
     await db.commit()  # Hold no transaction while the limiter and the AI answer
     await enforce_ai(business.id)
-
-    ai_stmt = select(AISettings).where(AISettings.business_id == business.id)
-    ai_res = await db.execute(ai_stmt)
-    ai_settings = ai_res.scalar_one_or_none()
-    tone = ai_settings.default_tone if ai_settings else "Warm"
-    custom_instructions = ai_settings.custom_instructions if ai_settings else None
-    language_preference = ai_settings.language_preference if ai_settings else "Auto-detect"
 
     ai_result = await generate_ai_reply(
         review_text=review.text or "",
         rating=review.rating,
         customer_name=review.reviewer_name,
-        tone=tone,
         business_name=business.name,
-        custom_instructions=custom_instructions,
-        language_preference=language_preference,
+        template_fallback=False,
+        **ai_settings,
     )
-    review.ai_draft = ai_result["reply"]
-    review.ai_engine = ai_result.get("engine")
-    review.ai_model = ai_result.get("model")
-    review.ai_tone = ai_result.get("tone")
-    review.ai_status = ai_result.get("status")
-    review.ai_generated_at = datetime.now(timezone.utc)
+    if not ai_result["reply"]:
+        raise coded_error(
+            503, "AI_UNAVAILABLE", "AI could not write a reply right now. Your review was not changed. Please try again.")
+    # Read again and locked: it may have been changed or deleted while the AI was writing.
+    review = (await db.execute(stmt.with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+    if review is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    if _basis_of_draft(review) != before:
+        raise coded_error(
+            409, "REVIEW_CHANGED", "This review was changed or decided while AI was writing, so the new draft was not saved.")
+    if _draft_of(review) != draft_before:
+        return map_review_to_response(review)
+    for name, value in _draft_values(ai_result).items():
+        setattr(review, name, value)
     await db.commit()
-    await db.refresh(review)
 
     return map_review_to_response(review)
 
 
-@router.get("/alerts/negative", response_model=List[ReviewResponse])
+@router.get("/alerts/negative", response_model=ReviewPage)
 async def list_negative_alerts(
+    undecided: Optional[bool] = Query(None, description="Only those that still need a decision, or only the others"),
+    location_id: Optional[RowId] = Query(None),
+    source: Optional[Literal["google", "manual"]] = Query(None),
+    sort: Literal["newest", "oldest", "rating"] = Query("newest", description="rating: the worst first"),
+    page: int = Query(1, ge=1, le=1_000_000),
+    page_size: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    List reviews with 1-2 stars, and manual reviews with a negative sentiment.
+    One page of the reviews with 1-2 stars, and of the manual reviews with a negative sentiment.
     """
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
-        return []
+        return ReviewPage(items=[], page=page, page_size=page_size, has_next=False, total=0)
 
-    stmt = (
-        select(Review)
-        .where(
-            Review.business_id == business.id,
-            or_(Review.rating <= 2, and_(Review.sentiment == "Negative", Review.google_review_id.is_(None))),
-            # Already answered on Google and never handled here: nothing is urgent.
-            or_(Review.user_action != "Pending", Review.awaiting_reply),
-        )
-        .options(selectinload(Review.location))
-        .order_by(Review.received_at.desc(), Review.id.desc())
-    )
-    result = await db.execute(stmt)
-    reviews = result.scalars().all()
-    return [map_review_to_response(r) for r in reviews]
+    matching = [
+        Review.business_id == business.id,
+        or_(Review.rating <= 2, and_(Review.sentiment == "Negative", Review.google_review_id.is_(None))),
+        # Already answered on Google and never handled here: nothing is urgent.
+        or_(Review.user_action != "Pending", Review.awaiting_reply),
+    ]
+    if undecided is not None:
+        waiting = Review.reply_stage.in_(UNDECIDED_STAGES)
+        matching.append(waiting if undecided else not_(waiting))
+    if location_id:
+        matching.append(Review.location_id == location_id)
+    if source:
+        matching.append(Review.google_review_id.is_(None) if source == "manual" else Review.google_review_id.is_not(None))
+    order = {"newest": (), "oldest": (Review.received_at.asc(), Review.id.asc()), "rating": (Review.rating.asc(),)}[sort]
+    return await _page_of(db, matching, page, page_size, *order)

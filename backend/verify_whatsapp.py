@@ -245,6 +245,7 @@ async def main():
                 return SimpleNamespace(scalars=lambda: [])
 
         settings_router.enforce = no_limit
+        settings.WHATSAPP_NOTIFICATIONS_ENABLED = True  # Every request goes to the mock above
         owner = SimpleNamespace(id=1, phone=RECIPIENT, businesses=[])
         no_saved = NoSavedNumbers()
 

@@ -180,7 +180,7 @@ def add_review(api):
     def run(token, location=None):
         location = location or api("GET", "/locations", token).json()[0]["id"]
         return api("POST", "/reviews", token, json={
-            "location_id": location, "reviewer_name": "Ann", "rating": 5, "text": "Good"})
+            "location_id": location, "reviewer_name": "Ann", "source": "in_person", "not_from_google": True, "rating": 5, "text": "Good"})
     return run
 
 
@@ -492,7 +492,7 @@ def test_trial_length_and_plan(api, user):
 
 
 CLOSED = [
-    ("POST", "/reviews", {"location_id": 1, "reviewer_name": "A", "rating": 5, "text": "x"}),
+    ("POST", "/reviews", {"location_id": 1, "reviewer_name": "A", "source": "in_person", "not_from_google": True, "rating": 5, "text": "x"}),
     ("PUT", "/reviews/1/action", {"action": "YES"}), ("POST", "/reviews/bulk-action", {"review_ids": [1], "action": "YES"}),
     ("POST", "/reviews/1/regenerate-ai", {}), ("POST", "/locations", {"name": "Shop", "address": "Road 1", "city": "Pune"}),
     ("POST", "/offers", {"title": "x", "description": "x"}), ("POST", "/settings/ai/preview", {}),
@@ -518,7 +518,7 @@ def test_nothing_new_after_the_trial_but_everything_stays(api, user, add_review,
         assert api("GET", path, user).status_code == 200, path
     assert (sql("SELECT * FROM reviews"), sql("SELECT * FROM locations")) == before
     assert len(twilio.messages) == sent
-    assert api("GET", f"/reviews?location_id={before[1][0]['id']}", user).json()[0]["id"] == review_id
+    assert api("GET", f"/reviews?location_id={before[1][0]['id']}", user).json()["items"][0]["id"] == review_id
 
 
 def test_paying_opens_it_again_and_expiry_closes_it(user, buy, end_trial, add_review, pass_days, plan):

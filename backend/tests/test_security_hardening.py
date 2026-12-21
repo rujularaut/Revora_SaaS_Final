@@ -216,6 +216,7 @@ PUBLIC = {
     ("POST", "/api/v1/auth/logout"),  # also works after the session has ended
     ("POST", "/api/v1/billing/webhook"),  # checks Razorpay's signature
     ("POST", f"/api/v1{WEBHOOK}"),  # needs Twilio's signature
+    ("POST", f"/api/v1{WEBHOOK}/status"),  # needs it too
 }
 
 
@@ -271,7 +272,11 @@ def test_a_business_cannot_reach_anything_of_another(api, linked, imported, add_
     for method, path, body in (
         *(("PUT", f"/reviews/{i}/action", {"action": "SKIP"}) for i in ids),
         *(("POST", f"/reviews/{i}/regenerate-ai", None) for i in ids),
-        ("POST", "/reviews", {"location_id": location, "reviewer_name": "Forged", "rating": 1}),
+        *(("GET", f"/reviews/{i}", None) for i in ids),
+        *(("DELETE", f"/reviews/{i}", None) for i in ids),
+        *(("PUT", f"/reviews/{i}", {"location_id": own_location, "reviewer_name": "Forged", "source": "in_person",
+                                    "not_from_google": True, "rating": 1}) for i in ids),
+        ("POST", "/reviews", {"location_id": location, "reviewer_name": "Forged", "source": "in_person", "not_from_google": True, "rating": 1}),
         ("PUT", f"/locations/{location}", {"name": "Taken"}), ("DELETE", f"/locations/{location}", None),
         ("PUT", f"/offers/{offer}", {"title": "Taken"}), ("PATCH", f"/offers/{offer}/toggle", None), ("DELETE", f"/offers/{offer}", None),
         ("GET", f"/billing/invoices/{invoice}/pdf", None),
@@ -280,8 +285,10 @@ def test_a_business_cannot_reach_anything_of_another(api, linked, imported, add_
         response = api(method, path, stranger, json=body)
         assert response.status_code == 404, (method, path, response.text)
     assert bulk(api, stranger, ids, "SKIP").json()["updated"] == 0
-    for path in ("/reviews", f"/reviews?location_id={location}", "/reviews/alerts/negative", "/support/tickets",
-                 "/billing/invoices", "/offers"):
+    for path in ("/reviews", f"/reviews?location_id={location}", "/reviews/alerts/negative",
+                 f"/reviews/alerts/negative?location_id={location}"):
+        assert (api("GET", path, stranger).json()["items"], api("GET", path, stranger).json()["total"]) == ([], 0)
+    for path in ("/support/tickets", "/billing/invoices", "/offers"):
         assert api("GET", path, stranger).json() == [], path
     assert [l["id"] for l in api("GET", "/locations", stranger).json()] == [own_location]
     assert SECRET_TEXT not in api("GET", "/analytics/overview", stranger).text
@@ -366,9 +373,10 @@ def phone(sql, linked):  # noqa: F811
 
 
 @pytest.fixture
-def alert(add_manual, sql):  # noqa: F811
+def alert(add_manual, sql, opt_in):  # noqa: F811
     """A bad manual review with an open alert; returns the review id."""
     def run(sid="SM-alert"):
+        opt_in()
         review_id = add_manual("Unhappy", rating=1)
         sql("UPDATE whatsapp_review_alerts SET twilio_message_sid = :s WHERE review_id = :r", s=sid, r=review_id)
         return review_id
@@ -560,7 +568,7 @@ def test_ai_requests_are_limited_together(api, linked, add_manual, ai, sql):  # 
     asked = len(ai)
     location = sql("SELECT min(location_id) l FROM reviews")[0]["l"]
     for path, body in (("/settings/ai/preview", preview), (f"/reviews/{review_id}/regenerate-ai", None),
-                       ("/reviews", {"location_id": location, "reviewer_name": "Somebody", "rating": 5})):
+                       ("/reviews", {"location_id": location, "reviewer_name": "Somebody", "source": "in_person", "not_from_google": True, "rating": 5})):
         response = api("POST", path, linked, json=body)
         assert response.status_code == 429 and int(response.headers["Retry-After"]) > 0
     assert len(ai) == asked and len(sql("SELECT 1 FROM reviews")) == 1
@@ -589,7 +597,7 @@ def test_expensive_requests_are_limited(api, user, google, method, path, body, m
 def test_long_texts_are_refused_before_the_ai(api, linked, ai):  # noqa: F811
     long = "x" * 5001
     assert api("POST", "/settings/ai/preview", linked, json={"review_text": long}).status_code == 422
-    assert api("POST", "/reviews", linked, json={"location_id": 1, "reviewer_name": "Ann", "rating": 1, "text": long}).status_code == 422
+    assert api("POST", "/reviews", linked, json={"location_id": 1, "reviewer_name": "Ann", "source": "in_person", "not_from_google": True, "rating": 1, "text": long}).status_code == 422
     assert ai == []
 
 
@@ -636,13 +644,11 @@ def test_validation_errors_do_not_repeat_what_was_sent(api, make_user):
 
 
 def test_database_errors_do_not_quote_the_row(api, linked, sql, caplog):  # noqa: F811
-    location = sql("SELECT location_id l FROM google_location_links")[0]["l"]
-    response = api("POST", "/reviews", linked, json={
-        "location_id": location, "reviewer_name": "Private Person", "rating": 5, "text": f"{SECRET_TEXT}\x00"})
+    response = api("POST", "/support/tickets", linked, json={"subject": "Private Person", "description": f"{SECRET_TEXT}\x00"})
     assert (response.status_code, response.json()["code"]) == (500, "INTERNAL_ERROR")
     for private in (SECRET_TEXT, "Private Person"):
         assert private not in response.text and private not in caplog.text
-    assert "Database error in POST /reviews" in caplog.text
+    assert "Database error in POST /support/tickets" in caplog.text
 
 
 def test_errors_do_not_name_server_settings(api, make_user, setting, sql):

@@ -20,6 +20,9 @@ class GoogleLinkResponse(BaseModel):
     location_name: str
     google_location: str
     google_title: str
+    # The latest synchronization of its reviews, and when one last succeeded.
+    reviews_sync_state: Literal["never", "running", "succeeded", "failed"] = "never"
+    reviews_synced_at: Optional[datetime] = None
 
 
 class GoogleStatusResponse(BaseModel):
@@ -28,6 +31,8 @@ class GoogleStatusResponse(BaseModel):
     # False when the stored state could not be confirmed with Google just now.
     verified: bool = False
     testing_mode: bool
+    # False: the server refuses to copy reviews, see GOOGLE_REVIEW_SYNC_ENABLED.
+    review_sync_available: bool = False
     google_email: Optional[str] = None
     connected_at: Optional[datetime] = None
     last_verified_at: Optional[datetime] = None

@@ -122,7 +122,7 @@ def test_review_without_text_name_or_reply(api, linked, sync, at_google, stored)
     row = stored()["r1"]
     assert (row["text"], row["reviewer_name"], row["avatar_initials"]) == ("", "Google user", "GU")
     assert [row[k] for k in row if k.startswith("google_reply_")] == [None] * 4
-    shown = api("GET", "/reviews", linked).json()
+    shown = api("GET", "/reviews", linked).json()["items"]
     assert [(r["text"], r["rating"], r["reply_status"]) for r in shown] == [("", 5, "Waiting")]
 
 
@@ -135,7 +135,7 @@ def test_location_without_reviews(sync, at_google, stored, state):
 def test_newest_reviews_are_listed_first(api, linked, sync, at_google):  # noqa: F811
     at_google.only(*(review(f"r{9 - i}", createTime=f"202{i}-01-01T00:00:00Z") for i in (5, 4, 6)))
     sync()
-    assert [r["review_date"] for r in api("GET", "/reviews", linked).json()] == ["1 Jan 2026", "1 Jan 2025", "1 Jan 2024"]
+    assert [r["review_date"] for r in api("GET", "/reviews", linked).json()["items"]] == ["1 Jan 2026", "1 Jan 2025", "1 Jan 2024"]
 
 
 def test_text_that_postgres_cannot_store(sync, at_google, stored):

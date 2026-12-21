@@ -32,6 +32,8 @@ os.environ.update({
     "FRONTEND_URL": "http://frontend.test",
     "SMTP_USER": "smtp-user", "SMTP_PASSWORD": "smtp-password", "GEMINI_API_KEY": "", "OPENAI_API_KEY": "",
     "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "", "RAZORPAY_WEBHOOK_SECRET": "",
+    # On only here, against a simulated Twilio.
+    "WHATSAPP_NOTIFICATIONS_ENABLED": "true", "TWILIO_STATUS_CALLBACK_URL": "",
     "TWILIO_ACCOUNT_SID": "AC-test-account", "TWILIO_AUTH_TOKEN": "test-auth-token",
     "TWILIO_WHATSAPP_NUMBER": "+15550000000", "TWILIO_MESSAGING_SERVICE_SID": "",
     "TWILIO_CONTENT_SID": "HX-review-alert", "TWILIO_OTP_CONTENT_SID": "",
@@ -126,6 +128,38 @@ def twilio(client, monkeypatch):
         whatsapp, "_build_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
     )
     return fake
+
+
+class FakeGemini:
+    """Writes the replies. The sentiment is not simulated, so it comes from the stars."""
+
+    def __init__(self):
+        self.prompts, self.fail, self.text = [], False, "AI draft {}"
+
+    async def generate(self, prompt, output_type):
+        from app.core import gemini_client
+        if output_type is not gemini_client._ReplyOutput:
+            raise gemini_client.GeminiNotConfiguredError("not simulated")
+        self.prompts.append(prompt)
+        if self.fail:
+            raise gemini_client.GeminiError("simulated failure")
+        return output_type(reply=self.text.format(len(self.prompts))), {}
+
+
+@pytest.fixture(autouse=True)
+def gemini(client, monkeypatch):
+    from app.core import gemini_client
+
+    fake = FakeGemini()
+    fake.original = gemini_client._generate_structured
+    monkeypatch.setattr(gemini_client, "_generate_structured", fake.generate)
+    return fake
+
+
+@pytest.fixture
+def opt_in(sql):
+    """Every customer so far turns WhatsApp alerts on."""
+    return lambda: sql("UPDATE whatsapp_settings SET opted_in_phone = phone_number, opted_in_at = now()")
 
 
 @pytest.fixture(autouse=True)

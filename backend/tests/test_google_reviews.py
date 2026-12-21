@@ -544,7 +544,7 @@ def test_link_to_another_tenants_location_is_refused(api, linked, make_user, sql
 def test_deleting_a_location_through_the_api_deletes_its_reviews(api, make_user, sql, insert):
     token = api("POST", "/auth/login", json={"email": "owner@example.com", "password": "Original-pass-1"})
     assert insert(**GOOGLE_VALUES) is True
-    assert api("GET", "/reviews", session_of(token)).json()[0]["location_name"] == "Main Outlet"
+    assert api("GET", "/reviews", session_of(token)).json()["items"][0]["location_name"] == "Main Outlet"
     assert api("DELETE", "/locations/1", session_of(token)).status_code == 204
     assert sql("SELECT 1 FROM reviews") == []
 
@@ -581,4 +581,4 @@ def test_migration_keeps_existing_reviews_links_and_connections(api, linked, sql
     alembic("downgrade", "b8d5f0e3c2a4")
     alembic("upgrade", "head")
     assert snapshot() == before
-    assert len(api("GET", "/reviews", linked).json()) == 4
+    assert len(api("GET", "/reviews", linked).json()["items"]) == 4

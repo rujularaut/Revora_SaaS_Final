@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
-import Alerts from "@/pages/user/Alerts";
 import Analytics from "@/pages/user/Analytics";
 import Locations from "@/pages/user/Locations";
 import Overview from "@/pages/user/Overview";
@@ -98,25 +97,6 @@ it("Locations shows unavailable counters and an unrated location", async () => {
   expect(await card("Main")).toContain("Rating—Reviews—Pending—Negative—Not available for locations linked to Google.");
   expect(await card("New")).toContain("Rating—Reviews0Pending0Negative0");
   expect(await card("New")).not.toContain("Not available");
-});
-
-describe("Alerts", () => {
-  const alert = { id: 1, reviewer_name: "Asha", rating: 1, text: "Bad", review_date: "4 Mar 2021", ai_draft: "", user_action: "Pending", action_status: "WAITING", reply_stage: "WAITING" };
-
-  it("lists Google reviews without counting them", async () => {
-    show(<Alerts />, [{ ...alert, from_google: true }]);
-    expect(await screen.findByText("Bad")).toBeInTheDocument();
-    for (const label of ["All alerts", "Not decided yet", "Avg response"]) {
-      expect(await card(label)).toBe(`${label}—Not available`);
-    }
-    expect(screen.queryByText(/Post Apology/)).toBeNull();
-  });
-
-  it("counts manual reviews", async () => {
-    show(<Alerts />, [{ ...alert, from_google: false }]);
-    expect(await screen.findByText("Bad")).toBeInTheDocument();
-    expect(await card("All alerts")).toBe("All alerts1");
-  });
 });
 
 describe("Admin", () => {

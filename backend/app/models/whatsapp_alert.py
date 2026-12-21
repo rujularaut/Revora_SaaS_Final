@@ -17,7 +17,7 @@ The table never stores a review id in a user-visible message, and
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import String, ForeignKey, Integer, DateTime, Index
+from sqlalchemy import CheckConstraint, String, ForeignKey, Integer, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import TimeStampedModel
@@ -39,6 +39,18 @@ OPEN_ALERT_STATES = (ALERT_OPEN, ALERT_EDITING)
 #: States that are finished and must never be acted on again.
 CLOSED_ALERT_STATES = (ALERT_CONSUMED_YES, ALERT_CONSUMED_EDIT, ALERT_CONSUMED_SKIP, ALERT_EXPIRED)
 
+# Delivery of the message, independent of the conversation: see app/core/whatsapp_outbox.py.
+QUEUED = "QUEUED"
+SENDING = "SENDING"
+ACCEPTED = "ACCEPTED"
+DELIVERED = "DELIVERED"
+FAILED = "FAILED"
+UNKNOWN = "UNKNOWN"
+CANCELLED = "CANCELLED"
+
+#: The only event that sends an alert. A review can have one alert for each event.
+EVENT_REVIEW_ADDED = "review_added"
+
 
 class WhatsAppReviewAlert(TimeStampedModel):
     __tablename__ = "whatsapp_review_alerts"
@@ -59,7 +71,18 @@ class WhatsAppReviewAlert(TimeStampedModel):
 
     # Audit only: the SID Twilio returned for the outbound template message.
     twilio_message_sid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # When Twilio accepted it.
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # NULL for alerts from before there were events.
+    event: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    delivery_status: Mapped[str] = mapped_column(String(20), default=UNKNOWN, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A code of ours or of Twilio, never a message: those can quote the number.
+    error_code: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
 
     review: Mapped["Review"] = relationship("Review", back_populates="whatsapp_alerts")
     business: Mapped["Business"] = relationship("Business")
@@ -67,4 +90,10 @@ class WhatsAppReviewAlert(TimeStampedModel):
     __table_args__ = (
         # Inbound lookup is always "newest alert for this phone in this state".
         Index("ix_whatsapp_alert_phone_state", "recipient_phone", "alert_state"),
+        Index("ix_whatsapp_alert_delivery", "delivery_status", "next_attempt_at"),
+        UniqueConstraint("review_id", "event", name="uq_whatsapp_alert_event"),
+        CheckConstraint(
+            "delivery_status IN ('QUEUED', 'SENDING', 'ACCEPTED', 'DELIVERED', 'FAILED', 'UNKNOWN', 'CANCELLED')",
+            name="ck_whatsapp_alert_delivery",
+        ),
     )

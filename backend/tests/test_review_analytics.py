@@ -63,7 +63,7 @@ def add_manual(api, linked, sql):  # noqa: F811
     def run(name="Manual", rating=5):
         location = sql("SELECT location_id l FROM google_location_links")[0]["l"]
         response = api("POST", "/reviews", linked, json={
-            "location_id": location, "reviewer_name": name, "rating": rating, "text": "x"})
+            "location_id": location, "reviewer_name": name, "source": "in_person", "not_from_google": True, "rating": rating, "text": "x"})
         assert response.status_code == 201, response.text
         return response.json()["id"]
     return run
@@ -141,7 +141,8 @@ def test_inbox_and_alerts_list_history_below_newer_reviews(api, linked, imported
     add_manual("New", rating=1)
     imported(at(OLD, starRating="ONE", reviewer={"displayName": "Old"}))
     for path in ("/reviews", "/reviews/alerts/negative"):
-        assert [r["reviewer_name"] for r in api("GET", path, linked).json()] == ["New", "Old"]
+        rows = api("GET", path, linked).json()
+        assert [r["reviewer_name"] for r in rows["items"]] == ["New", "Old"]
     admin = make_user("admin@example.com")
     sql("UPDATE users SET role = 'ADMIN' WHERE email = 'admin@example.com'")
     assert [r["source"] for r in api("GET", "/admin/reviews", admin).json()] == ["Manual", "Google"]
@@ -161,8 +162,8 @@ def test_existing_replies_are_not_pending(api, linked, imported, overview, make_
     assert data["locations_performance"][-1]["pendingReplies"] == expected
     # The lists behind these numbers agree with them.
     for status in ("new", "pending approval"):
-        assert len(api("GET", "/reviews", linked, params={"status": status}).json()) == expected
-    assert len(api("GET", "/reviews/alerts/negative", linked).json()) == pending
+        assert len(api("GET", "/reviews", linked, params={"status": status}).json()["items"]) == expected
+    assert len(api("GET", "/reviews/alerts/negative", linked).json()["items"]) == pending
 
     admin = make_user("admin@example.com")
     sql("UPDATE users SET role = 'ADMIN' WHERE email = 'admin@example.com'")
@@ -183,7 +184,7 @@ def test_handled_negative_review_stays_in_the_alerts(api, linked, imported, act)
     imported(at(ago(days=1), starRating="ONE"))
     act("SKIP")
     imported(at(ago(days=1), starRating="ONE", reviewReply=replied(ago(hours=1))))
-    assert [r["action_status"] for r in api("GET", "/reviews/alerts/negative", linked).json()] == ["SKIPPED"]
+    assert [r["action_status"] for r in api("GET", "/reviews/alerts/negative", linked).json()["items"]] == ["SKIPPED"]
 
 
 # --- TickReply does not claim what it did not do ------------------------------------------------
@@ -281,23 +282,23 @@ def test_approvals_have_no_date_and_so_no_number_for_a_period(imported, overview
 def test_existing_reply_states(api, linked, imported, overview, state, note, in_list):  # noqa: F811
     imported(at(ago(days=2), reviewReply=replied(ago(days=1), state)))
     assert overview()["recent_activity"][0]["what"] == "left a 5★ review" + note
-    assert len(api("GET", "/reviews", linked, params={"status": "replied"}).json()) == in_list
+    assert len(api("GET", "/reviews", linked, params={"status": "replied"}).json()["items"]) == in_list
 
 
 def test_reply_on_google_is_listed_as_replied_after_an_approval(api, linked, imported, act):  # noqa: F811
     imported(at(ago(days=2)))
     act("YES", reply_text="Ours")
-    assert api("GET", "/reviews", linked, params={"status": "replied"}).json() == []
+    assert api("GET", "/reviews", linked, params={"status": "replied"}).json()["items"] == []
     imported(at(ago(days=2), reviewReply=replied(ago(days=1))))
-    assert len(api("GET", "/reviews", linked, params={"status": "replied"}).json()) == 1
+    assert len(api("GET", "/reviews", linked, params={"status": "replied"}).json()["items"]) == 1
 
 
 def test_old_posted_status_of_a_manual_review_is_an_approval(api, linked, add_manual, overview, sql):  # noqa: F811
     add_manual()
     sql("UPDATE reviews SET user_action = 'YES', reply_status = 'Posted', action_status = 'APPROVED'")
-    [row] = api("GET", "/reviews", linked).json()
+    [row] = api("GET", "/reviews", linked).json()["items"]
     assert row["reply_status"] == "Approved"
-    assert api("GET", "/reviews", linked, params={"status": "replied"}).json() == []
+    assert api("GET", "/reviews", linked, params={"status": "replied"}).json()["items"] == []
     assert overview()["replies_posted"] == 0
 
 
@@ -315,7 +316,8 @@ def test_unrecorded_metrics_are_unavailable(imported, add_manual, overview, act,
         assert (data["avg_response_time"], data["tone_usage"], data["auto_replies"]) == (None, None, None)
 
 
-def test_whatsapp_counts_alerts_that_wait_for_an_answer(api, linked, add_manual, overview, twilio):  # noqa: F811
+def test_whatsapp_counts_alerts_that_wait_for_an_answer(api, linked, add_manual, overview, twilio, opt_in):  # noqa: F811
+    opt_in()
     ids = [add_manual(f"Unhappy {i}", rating=1) for i in range(3)]
     add_manual("Happy")
     twilio.fail = True
@@ -369,8 +371,8 @@ def test_admin_lists_have_no_totals_of_google_reviews(imported, admin):
 
 def test_reviews_remain_readable_without_totals(api, linked, imported, overview):  # noqa: F811
     imported(at(ago(days=1), starRating="ONE"), at(OLD, "r2"))
-    assert len(api("GET", "/reviews", linked).json()) == 2
-    assert all(r["from_google"] for r in api("GET", "/reviews/alerts/negative", linked).json())
+    assert len(api("GET", "/reviews", linked).json()["items"]) == 2
+    assert all(r["from_google"] for r in api("GET", "/reviews/alerts/negative", linked).json()["items"])
     assert len(overview()["recent_activity"]) == 1
 
 
@@ -390,7 +392,7 @@ def test_only_locations_with_google_lose_their_totals(api, linked, imported, ove
     imported(at(ago(days=1)))
     other = api("POST", "/locations", linked, json={"name": "Second", "address": "a", "city": "c"}).json()
     assert location_totals(other) == [None, 0, 0, 0]
-    api("POST", "/reviews", linked, json={"location_id": other["id"], "reviewer_name": "Asha", "rating": 2, "text": "x"})
+    api("POST", "/reviews", linked, json={"location_id": other["id"], "reviewer_name": "Asha", "source": "in_person", "not_from_google": True, "rating": 2, "text": "x"})
     totals = {l["name"]: location_totals(l) for l in locations()}
     assert totals.pop("Second") == [2.0, 1, 1, 1]
     # The location from signup is not linked, and has no reviews.
@@ -410,7 +412,7 @@ def unlinked(api, make_user):
 
     def add(rating):
         return api("POST", "/reviews", token, json={
-            "location_id": location, "reviewer_name": "Asha", "rating": rating, "text": "x"}).json()["id"]
+            "location_id": location, "reviewer_name": "Asha", "source": "in_person", "not_from_google": True, "rating": rating, "text": "x"}).json()["id"]
     return token, location, add
 
 
@@ -458,13 +460,13 @@ def test_without_locations_nothing_is_invented(api, unlinked):
 def test_manual_review_does_not_stay_just_now(api, linked, add_manual, sql, admin):  # noqa: F811
     add_manual()
     sql("UPDATE reviews SET created_at = '2024-02-03T12:00:00Z'")
-    assert api("GET", "/reviews", linked).json()[0]["review_date"] == "3 Feb 2024"
+    assert api("GET", "/reviews", linked).json()["items"][0]["review_date"] == "3 Feb 2024"
     assert admin("/reviews")[0]["date"] == "3 Feb 2024"
     sql("UPDATE reviews SET review_date = '2 days ago'")
-    assert api("GET", "/reviews", linked).json()[0]["review_date"] == "2 days ago"
+    assert api("GET", "/reviews", linked).json()["items"][0]["review_date"] == "2 days ago"
 
 
 def test_an_edited_old_review_keeps_its_original_date(api, linked, imported, overview, totals_allowed):  # noqa: F811
     imported(review("r1", createTime=OLD, updateTime=ago(days=1)))
-    assert api("GET", "/reviews", linked).json()[0]["review_date"] == "4 Mar 2021"
+    assert api("GET", "/reviews", linked).json()["items"][0]["review_date"] == "4 Mar 2021"
     assert overview("?days=30")["total_reviews"] == 0 and overview()["recent_activity"] == []

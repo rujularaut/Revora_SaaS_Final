@@ -3,7 +3,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
-import type { ReplyStage, ReviewResponse } from "@/lib/contracts";
+import { ALERT_DELIVERY } from "@/lib/alert-delivery";
+import type { AlertDelivery, ReplyStage, ReviewResponse } from "@/lib/contracts";
 import { REPLY_STAGES } from "@/lib/reply-stage";
 import AIReplies from "@/pages/user/AIReplies";
 import Alerts from "@/pages/user/Alerts";
@@ -13,6 +14,7 @@ import Overview from "@/pages/user/Overview";
 import Reviews from "@/pages/user/Reviews";
 import Settings from "@/pages/user/Settings";
 import Support from "@/pages/user/Support";
+import WhatsAppSettings from "@/pages/user/WhatsAppSettings";
 import { AdminCoupons } from "@/pages/admin/AdminCoupons";
 import AdminOverview from "@/pages/admin/AdminOverview";
 import AdminPayments from "@/pages/admin/AdminPayments";
@@ -42,6 +44,10 @@ const review = (id: number, changes: Partial<ReviewResponse> = {}): ReviewRespon
 const googleReview = (id: number, changes: Partial<ReviewResponse> = {}) =>
   review(id, { from_google: true, sentiment: null, ai_draft: "", ...changes });
 const many = (n: number, make = review) => Array.from({ length: n }, (_, i) => make(i + 1));
+/** One page of the inbox. As the server does, it has no total if a Google review is among them. */
+const inbox = (items: ReviewResponse[], total = items.length, page = 1) => ({
+  items, page, page_size: 8, has_next: page * 8 < total, total: items.some((r) => r.from_google) ? null : total,
+});
 
 let requests: { method: string; path: string; body: unknown }[];
 
@@ -85,7 +91,8 @@ describe("Where a reply is", () => {
   });
 
   it.each(stages)("%s is shown in the inbox and in the alerts", async (stage) => {
-    serve({ "/reviews": [googleReview(1, { reply_stage: stage })], "/locations": [] });
+    const one = [googleReview(1, { reply_stage: stage })];
+    serve({ "/reviews": inbox(one), "/reviews/alerts/negative": inbox(one), "/locations": [] });
     show(<Reviews />);
     expect((await rows())[0]).toHaveTextContent(REPLY_STAGES[stage].label);
     document.body.innerHTML = "";
@@ -97,7 +104,7 @@ describe("Where a reply is", () => {
 
 describe("Reviews", () => {
   it("approves without claiming a publication", async () => {
-    serve({ "/reviews": [googleReview(1, { ai_draft: "Draft" })], "PUT /reviews/1/action": review(1), "/locations": [] });
+    serve({ "/reviews": inbox([googleReview(1, { ai_draft: "Draft" })]), "PUT /reviews/1/action": review(1), "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     const dialog = await screen.findByRole("dialog");
@@ -111,7 +118,7 @@ describe("Reviews", () => {
   });
 
   it("sends a changed text as the user's own", async () => {
-    serve({ "/reviews": [review(1)], "PUT /reviews/1/action": review(1), "/locations": [] });
+    serve({ "/reviews": inbox([review(1)]), "PUT /reviews/1/action": review(1), "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     fireEvent.change(await screen.findByPlaceholderText("Write a reply..."), { target: { value: "Mine" } });
@@ -120,7 +127,7 @@ describe("Reviews", () => {
   });
 
   it("shows no success when the server refuses", async () => {
-    serve({ "/reviews": [review(1)], "PUT /reviews/1/action": FAIL, "/locations": [] });
+    serve({ "/reviews": inbox([review(1)]), "PUT /reviews/1/action": FAIL, "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     fireEvent.click(await screen.findByRole("button", { name: "Approve reply" }));
@@ -130,7 +137,7 @@ describe("Reviews", () => {
   });
 
   it("cannot approve an empty reply or decide on one that is at Google", async () => {
-    serve({ "/reviews": [googleReview(1), googleReview(2, { reply_stage: "REPLIED_ON_GOOGLE", google_reply_text: "Existing" })], "/locations": [] });
+    serve({ "/reviews": inbox([googleReview(1), googleReview(2, { reply_stage: "REPLIED_ON_GOOGLE", google_reply_text: "Existing" })]), "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     expect(await screen.findByRole("button", { name: "Approve reply" })).toBeDisabled();
@@ -142,20 +149,50 @@ describe("Reviews", () => {
     expect(screen.queryByLabelText("Select the review of Reviewer 2")).toBeNull();
   });
 
-  it("says when a suggestion is a template", async () => {
-    serve({ "/reviews": [review(1, { rating: 3, text: "" })], "POST /reviews/1/regenerate-ai": review(1, { ai_draft: "T", ai_status: "fallback" }), "/locations": [] });
+  it("shows who wrote the draft", async () => {
+    serve({ "/reviews": inbox([review(1, { ai_draft: "Hello", ai_status: "generated", ai_engine: "gemini", ai_model: "m-1", ai_generated_at: "2026-12-21T10:00:00Z" })]), "/locations": [] });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("AI draft by Gemini");
+    expect(dialog).toHaveTextContent("with m-1");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(screen.getByPlaceholderText("Write a reply...")).toHaveValue("Hello");
+  });
+
+  it("shows a failed draft and tries again", async () => {
+    const failed = review(1, { ai_draft: "", ai_status: "failed" });
+    serve({ "/reviews": inbox([failed]), "POST /reviews/1/regenerate-ai": { error: 503 }, "/locations": [] });
+    show(<Reviews />);
+    expect((await rows())[0]).toHaveTextContent("AI could not write a reply");
+    fireEvent.click((await rows())[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI could not write a reply");
+    expect(screen.getByRole("button", { name: "Approve reply" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again with AI" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Server says no"));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    serve({ "/reviews": inbox([failed]), "POST /reviews/1/regenerate-ai": review(1, { ai_draft: "Now", ai_status: "generated", ai_engine: "gemini" }), "/locations": [] });
+    const again = await screen.findByRole("button", { name: "Try again with AI" });
+    fireEvent.click(again);
+    fireEvent.click(again); // Ignored while the first one runs
+    await waitFor(() => expect(screen.getByPlaceholderText("Write a reply...")).toHaveValue("Now"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(requests.filter((r) => r.path.endsWith("/regenerate-ai"))).toHaveLength(2);
+  });
+
+  it("says when a stored suggestion is a template", async () => {
+    serve({ "/reviews": inbox([review(1, { rating: 3, text: "", ai_draft: "T", ai_status: "fallback" })]), "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("No written comment.");
-    fireEvent.click(within(dialog).getByRole("button", { name: /Suggest a reply/ }));
-    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
-    expect(toast.success).not.toHaveBeenCalled();
     expect(dialog).toHaveTextContent("Standard template (AI was not available)");
+    expect(dialog).not.toHaveTextContent("AI draft by");
   });
 
   it("offers no AI for a Google review", async () => {
-    serve({ "/reviews": [googleReview(1)], "/locations": [] });
+    serve({ "/reviews": inbox([googleReview(1)]), "/locations": [] });
     show(<Reviews />);
     fireEvent.click((await rows())[0]);
     const dialog = await screen.findByRole("dialog");
@@ -164,30 +201,49 @@ describe("Reviews", () => {
   });
 
   it("does not count Google reviews when paging", async () => {
-    serve({ "/reviews": many(20, googleReview), "/locations": [] });
+    serve({ "/reviews": inbox(many(8, googleReview), 20), "/reviews?page=2": inbox(many(8, googleReview), 20, 2), "/reviews?page=3": inbox(many(4, googleReview), 20, 3), "/locations": [] });
     show(<Reviews />);
     expect(await rows()).toHaveLength(8);
     expect(screen.getByText("Page 1")).toBeInTheDocument();
     expect(text()).not.toMatch(/\b20\b|of 3|\/ 3/);
     fireEvent.click(screen.getByLabelText("Next page"));
+    await screen.findByText("Page 2");
     fireEvent.click(screen.getByLabelText("Next page"));
+    await screen.findByText("Page 3");
     expect(await rows()).toHaveLength(4);
     expect(screen.getByLabelText("Next page")).toBeDisabled();
+    expect(requests.map((r) => r.path)).toEqual(expect.arrayContaining(["/reviews?page_size=8", "/reviews?page=2&page_size=8", "/reviews?page=3&page_size=8"]));
   });
 
   it("counts manual reviews when paging", async () => {
-    serve({ "/reviews": many(20), "/locations": [] });
+    serve({ "/reviews": inbox(many(8), 20), "/locations": [] });
     show(<Reviews />);
     expect(await screen.findByText("Showing 1 to 8 of 20 reviews")).toBeInTheDocument();
   });
 
   it("starts at page 1 again after a filter", async () => {
-    serve({ "/reviews": many(20), "/reviews?stage=SKIPPED": many(9), "/locations": [] });
-    show(<Reviews />);
-    fireEvent.click(await screen.findByLabelText("Next page"));
-    fireEvent.click(screen.getByRole("button", { name: "Skipped" }));
+    serve({ "/reviews": inbox(many(8), 20), "/reviews?stage=SKIPPED": inbox(many(8), 9), "/locations": [] });
+    show(<Reviews />, "/?page=2");
+    fireEvent.click(await screen.findByRole("button", { name: "Skipped" }));
     expect(await screen.findByText("Showing 1 to 8 of 9 reviews")).toBeInTheDocument();
     expect(screen.getByTestId("url")).toHaveTextContent("/?stage=SKIPPED");
+  });
+
+  it("leaves the filtering to the server", async () => {
+    serve({ "/reviews": inbox(many(1)), "/locations": [{ id: 4, name: "Main", city: "Pune" }] });
+    show(<Reviews />);
+    await screen.findByText("Main (Pune)");
+    for (const [label, value] of [["Rating", "2"], ["Source", "manual"], ["Location", "4"]]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain("/reviews?location_id=4&rating=2&source=manual&page_size=8"));
+  });
+
+  it("goes back to the first page if this one no longer exists", async () => {
+    serve({ "/reviews": inbox(many(2)), "/reviews?page=5": inbox([], 2, 5), "/locations": [] });
+    show(<Reviews />, "/?page=5");
+    expect(await rows()).toHaveLength(2);
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
   });
 
   it("tells an error, an empty inbox and an empty search apart", async () => {
@@ -195,17 +251,17 @@ describe("Reviews", () => {
     const { unmount } = show(<Reviews />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Server says no");
     expect(text()).not.toMatch(/No reviews/);
-    serve({ "/reviews": [], "/locations": [] });
+    serve({ "/reviews": inbox([]), "/locations": [] });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("No reviews yet.")).toBeInTheDocument();
     unmount();
     show(<Reviews />, "/?search=x");
     expect(await screen.findByText("No reviews match your current filters.")).toBeInTheDocument();
-    expect(requests.map((r) => r.path)).toContain("/reviews?search=x");
+    expect(requests.map((r) => r.path)).toContain("/reviews?search=x&page_size=8");
   });
 
   it("shows a sentiment for manual reviews only", async () => {
-    serve({ "/reviews": [review(1), googleReview(2)], "/locations": [] });
+    serve({ "/reviews": inbox([review(1), googleReview(2)]), "/locations": [] });
     show(<Reviews />);
     const [manual, fromGoogle] = await rows();
     expect(manual).toHaveTextContent("Added manually · Negative");
@@ -213,14 +269,15 @@ describe("Reviews", () => {
   });
 
   it("opens the review of a link and forgets the link", async () => {
-    serve({ "/reviews": [review(1), review(2)], "/locations": [] });
+    // It is not on the page of the inbox that is shown.
+    serve({ "/reviews": inbox([review(1)]), "/reviews/2": review(2), "/locations": [] });
     show(<Reviews />, "/?review=2");
     expect(await screen.findByRole("dialog")).toHaveTextContent("Text 2");
     await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/));
   });
 
   it("reports the server's result of a bulk approval", async () => {
-    serve({ "/reviews": [googleReview(1)], "POST /reviews/bulk-action": { message: "None", updated: 0 }, "/locations": [] });
+    serve({ "/reviews": inbox([googleReview(1)]), "POST /reviews/bulk-action": { message: "None", updated: 0 }, "/locations": [] });
     show(<Reviews />);
     fireEvent.click(await screen.findByLabelText("Select all on this page"));
     fireEvent.click(screen.getByRole("button", { name: "Approve replies" }));
@@ -229,30 +286,224 @@ describe("Reviews", () => {
   });
 });
 
+describe("Manual reviews", () => {
+  const LOCATIONS = [{ id: 4, name: "Main", city: "Pune" }, { id: 5, name: "Paused", city: "Pune", in_plan: false }];
+  const set = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const openForm = async () => {
+    show(<Reviews />);
+    const button = await screen.findByRole("button", { name: "Add a review" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    return screen.findByRole("dialog");
+  };
+  const fillIn = () => {
+    set(/Customer name/, "Asha");
+    fireEvent.click(screen.getByLabelText("4 stars"));
+    set(/What the customer said/, " Nice ");
+    set(/^Date/, "2024-02-03");
+    set(/How you received it/, "phone");
+    fireEvent.click(screen.getByRole("checkbox"));
+  };
+  const submit = () => fireEvent.submit(screen.getByLabelText(/Customer name/).closest("form")!);
+  const posts = () => requests.filter((r) => r.method === "POST");
+
+  it("offers no Google source and no paused location, and needs the confirmation", async () => {
+    serve({ "/reviews": inbox([]), "/locations": LOCATIONS });
+    const form = await openForm();
+    expect(within(form).queryByRole("option", { name: /^Google/ })).toBeNull();
+    expect(within(form).queryByRole("option", { name: "Paused" })).toBeNull();
+    expect(within(form).getByRole("checkbox")).toBeRequired();
+    expect(within(form).getByRole("checkbox")).not.toBeChecked();
+    submit();
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Please choose a rating.");
+    expect(posts()).toEqual([]);
+  });
+
+  it("says when a review was added without a draft", async () => {
+    serve({ "/reviews": inbox([]), "POST /reviews": review(9, { ai_draft: "", ai_status: "failed" }), "/locations": LOCATIONS });
+    await openForm();
+    fillIn();
+    submit();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/added, but AI could not/)));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Try again with AI" })).toBeEnabled();
+  });
+
+  it("sends one request for two submits and shows what was saved", async () => {
+    serve({ "/reviews": inbox([]), "POST /reviews": review(9, { reviewer_name: "Asha", manual_source: "phone" }), "/locations": LOCATIONS });
+    await openForm();
+    fillIn();
+    submit();
+    submit();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Review added.", expect.anything()));
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].body).toEqual({
+      location_id: 4, reviewer_name: "Asha", rating: 4, text: "Nice", review_date: "2024-02-03", source: "phone",
+      not_from_google: true, request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/Added manually.*Phone call/);
+  });
+
+  it("keeps the form and the request id after an error", async () => {
+    serve({ "/reviews": inbox([]), "POST /reviews": FAIL, "/locations": LOCATIONS });
+    const form = await openForm();
+    fillIn();
+    submit();
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Server says no");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/Customer name/)).toHaveValue("Asha");
+    submit();
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    const [first, second] = posts().map((r) => (r.body as { request_id: string }).request_id);
+    expect(second).toBe(first);
+  });
+
+  it("changes a manual review but offers that for no Google review", async () => {
+    serve({ "/reviews": inbox([review(1, { location_id: 4 }), googleReview(2)]), "PUT /reviews/1": review(1, { reviewer_name: "Bela" }), "/locations": LOCATIONS });
+    show(<Reviews />);
+    fireEvent.click((await rows())[1]);
+    expect(await screen.findByRole("dialog")).not.toHaveTextContent(/Change review|Delete review/);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click((await rows())[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Change review" }));
+    set(/Customer name/, "Bela");
+    set(/How you received it/, "email");
+    fireEvent.click(screen.getByRole("checkbox"));
+    submit();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Review changed.", expect.anything()));
+    expect(requests.find((r) => r.method === "PUT")).toMatchObject({ path: "/reviews/1", body: { reviewer_name: "Bela", source: "email", review_date: null } });
+  });
+
+  it("deletes only after a question, and says so only if it happened", async () => {
+    serve({ "/reviews": inbox([review(1)]), "DELETE /reviews/1": FAIL, "/locations": LOCATIONS });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete review" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(within(question).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Server says no"));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("shows why Google rejected a reply", async () => {
+    serve({ "/reviews": inbox([googleReview(1, { reply_stage: "REJECTED", google_reply_text: "Old", google_reply_violation: "OFF_TOPIC" })]), "/locations": [] });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Reply that Google rejected");
+    expect(dialog).toHaveTextContent("off topic");
+  });
+});
+
 describe("Alerts", () => {
   it("has no reminder and no static example", async () => {
-    serve({ "/reviews/alerts/negative": [review(1)] });
+    serve({ "/reviews/alerts/negative": inbox([review(1)]), "/locations": [] });
     show(<Alerts />);
     await screen.findByTestId("alert");
     expect(screen.queryByRole("button", { name: /reminder/i })).toBeNull();
-    expect(text()).not.toMatch(/Anita|alert preview/i);
+    expect(text()).not.toMatch(/Anita|alert preview|Post Apology/i);
   });
 
   it("does not say that all is well after an error", async () => {
-    serve({ "/reviews/alerts/negative": FAIL });
+    serve({ "/reviews/alerts/negative": FAIL, "/locations": [] });
     show(<Alerts />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
     expect(text()).not.toMatch(/No alerts|addressed/);
   });
 
   it("offers approval only while it is needed", async () => {
-    serve({ "/reviews/alerts/negative": [review(1, { reply_stage: "APPROVED" }), googleReview(2), googleReview(3, { reply_stage: "REPLIED_ON_GOOGLE" })] });
+    serve({ "/reviews/alerts/negative": inbox([review(1, { reply_stage: "APPROVED" }), googleReview(2), googleReview(3, { reply_stage: "REPLIED_ON_GOOGLE" })]), "/locations": [] });
     show(<Alerts />);
     const [approved, undrafted, replied] = await screen.findAllByTestId("alert");
     for (const alert of [approved, undrafted, replied]) expect(within(alert).queryByRole("button", { name: /Approve/ })).toBeNull();
     expect(approved).toHaveTextContent("It is not on Google.");
     expect(within(undrafted).getByRole("link", { name: "Write a reply" })).toHaveAttribute("href", "/app/reviews?review=2");
     expect(undrafted).not.toHaveTextContent(/negative/i);
+  });
+
+  it("lets the server page, filter and sort", async () => {
+    const server = (items: ReviewResponse[], page: number) => ({ ...inbox(items), page, page_size: 10, has_next: page === 1, total: 11 });
+    serve({
+      "/reviews/alerts/negative": server(many(10), 1),
+      "/reviews/alerts/negative?page=2": server([review(11)], 2),
+      "/reviews/alerts/negative?undecided=true": inbox([]),
+      "/locations": [{ id: 4, name: "Main" }],
+    });
+    show(<Alerts />);
+    expect(await screen.findAllByTestId("alert")).toHaveLength(10);
+    expect(text()).toContain("Showing 1 to 10 of 11 alerts");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Reviewer 11")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Order"), { target: { value: "rating" } });
+    await waitFor(() => expect(requests.at(-1)!.path).toBe("/reviews/alerts/negative?sort=rating&page_size=10"));
+    fireEvent.change(screen.getByLabelText("Decision"), { target: { value: "true" } });
+    expect(await screen.findByText("No alerts match your current filters.")).toBeInTheDocument();
+    expect(text()).not.toContain("There are no negative reviews");
+    fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
+    expect(await screen.findAllByTestId("alert")).toHaveLength(10);
+  });
+
+  it("has no number of alerts if Google reviews are among them", async () => {
+    serve({ "/reviews/alerts/negative": { ...inbox(many(10, googleReview)), page_size: 10, has_next: true }, "/locations": [] });
+    show(<Alerts />);
+    await screen.findAllByTestId("alert");
+    expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent(/^Page 1$/);
+  });
+
+  it("goes back when its page no longer exists", async () => {
+    serve({ "/reviews/alerts/negative": inbox([review(1)]), "/reviews/alerts/negative?page=3": inbox([], 1, 3), "/locations": [] });
+    show(<Alerts />, "/?page=3");
+    expect(await screen.findByText("Reviewer 1")).toBeInTheDocument();
+  });
+
+  it("claims a delivery only after WhatsApp confirmed it", async () => {
+    const statuses = Object.keys(ALERT_DELIVERY) as AlertDelivery["status"][];
+    serve({ "/reviews/alerts/negative": inbox(statuses.map((status, i) => review(i + 1, { whatsapp_alert: { status } }))), "/locations": [] });
+    show(<Alerts />);
+    const shown = await screen.findAllByTestId("alert");
+    statuses.forEach((status, i) => {
+      expect(shown[i]).toHaveTextContent(ALERT_DELIVERY[status].label);
+      if (status !== "delivered") expect(shown[i]).not.toHaveTextContent(/alert delivered|confirmed that the alert arrived/);
+    });
+  });
+});
+
+describe("WhatsApp settings", () => {
+  const saved = { phone_number: "+919876543210", channel: "WhatsApp", alert_template: "T", alerts_enabled: false, alerts_available: true };
+  const box = () => screen.findByRole("checkbox", { name: /Send me WhatsApp alerts/ });
+
+  it("is off until the customer turns it on", async () => {
+    serve({ "/settings/whatsapp": saved, "PUT /settings/whatsapp": { ...saved, alerts_enabled: true } });
+    show(<WhatsAppSettings />);
+    expect(await box()).not.toBeChecked();
+    fireEvent.click(await box());
+    fireEvent.click(screen.getByRole("button", { name: "Save Preferences" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved. WhatsApp alerts are on.", { description: undefined }));
+    expect(requests.find((r) => r.method === "PUT")!.body).toMatchObject({ alerts_enabled: true });
+  });
+
+  it("asks again for another number", async () => {
+    serve({ "/settings/whatsapp": { ...saved, alerts_enabled: true } });
+    show(<WhatsAppSettings />);
+    expect(await box()).toBeChecked();
+    fireEvent.change(screen.getByPlaceholderText("+91 98765 43210"), { target: { value: "+919000000001" } });
+    expect(await box()).not.toBeChecked();
+  });
+
+  it("says that nothing is sent while the feature is off", async () => {
+    serve({ "/settings/whatsapp": { ...saved, alerts_available: false } });
+    show(<WhatsAppSettings />);
+    expect(await screen.findByText(/does not send WhatsApp messages yet/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Test Message" })).toBeDisabled();
+  });
+
+  it("shows no form with invented settings after an error", async () => {
+    serve({ "/settings/whatsapp": FAIL });
+    show(<WhatsAppSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
+    expect(screen.queryByRole("button", { name: "Save Preferences" })).toBeNull();
   });
 });
 
@@ -261,7 +512,7 @@ describe("Notification bell", () => {
   const bell = () => screen.getByRole("button", { name: /Notifications/ });
 
   it("shows a dot instead of a number of Google reviews", async () => {
-    serve({ "/reviews/alerts/negative": [review(1), googleReview(2), googleReview(3)] });
+    serve({ "/reviews/alerts/negative": inbox([review(1), googleReview(2), googleReview(3)]) });
     shell();
     expect(await screen.findByTestId("bell-dot")).toBeInTheDocument();
     expect(bell()).toHaveTextContent(/^$/);
@@ -270,10 +521,30 @@ describe("Notification bell", () => {
   });
 
   it("counts manual reviews that wait, and nothing else", async () => {
-    serve({ "/reviews/alerts/negative": [review(1), review(2), review(3, { reply_stage: "APPROVED" })] });
+    serve({ "/reviews/alerts/negative?undecided=true&page_size=5": inbox(many(5), 12) });
     shell();
-    await waitFor(() => expect(bell()).toHaveTextContent(/^2$/));
+    await waitFor(() => expect(bell()).toHaveTextContent(/^12$/));
     expect(screen.queryByTestId("bell-dot")).toBeNull();
+  });
+
+  it("opens the review itself, or the list", async () => {
+    serve({ "/reviews/alerts/negative": inbox([review(7)]) });
+    shell();
+    fireEvent.click(bell());
+    fireEvent.click(await screen.findByRole("button", { name: /Reviewer 7/ }));
+    expect(screen.getByTestId("url")).toHaveTextContent("/app/reviews?review=7");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(bell());
+    fireEvent.click(await screen.findByRole("button", { name: "View all alerts" }));
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/app\/alerts$/);
+  });
+
+  it("does not say that all is well while it loads", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    shell();
+    fireEvent.click(bell());
+    expect(screen.getByRole("dialog")).toHaveTextContent("Loading");
+    expect(text()).not.toMatch(/Nothing needs/);
   });
 
   it("does not say that all is well after an error", async () => {
@@ -285,7 +556,7 @@ describe("Notification bell", () => {
   });
 
   it("searches the reviews", () => {
-    serve({ "/reviews/alerts/negative": [] });
+    serve({ "/reviews/alerts/negative": inbox([]) });
     shell();
     fireEvent.change(screen.getByLabelText("Search all reviews"), { target: { value: "a & b" } });
     fireEvent.submit(screen.getByRole("search"));
@@ -402,7 +673,7 @@ describe("Other pages", () => {
   });
 
   it("does not export an incomplete file", async () => {
-    serve({ "/reviews": FAIL, "/locations": [] });
+    serve({ "/reviews": { ...inbox(many(8), 20) }, "/reviews?page_size=100&page=2": FAIL, "/locations": [] });
     show(<Settings />);
     fireEvent.click(screen.getByRole("button", { name: /export|data/i }));
     fireEvent.click(await screen.findByRole("button", { name: /download/i }));
