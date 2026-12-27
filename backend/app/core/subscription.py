@@ -255,8 +255,7 @@ def _this_month() -> date:
 
 
 async def reviews_used(db: AsyncSession, business_id: int) -> int:
-    """Reviews that the customer added in this calendar month (UTC). Reviews from Google are not
-    counted: whether that is allowed is not established. See app/core/google_review_sync.py."""
+    """Manual reviews and newly imported Google reviews added in this calendar month (UTC)."""
     return await db.scalar(select(MonthlyUsage.reviews).where(
         MonthlyUsage.business_id == business_id, MonthlyUsage.month == _this_month())) or 0
 

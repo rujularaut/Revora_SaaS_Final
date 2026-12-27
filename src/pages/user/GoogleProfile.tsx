@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
+import { ConfirmActionDialog } from "@/components/dashboard/ConfirmActionDialog";
+import BusinessLocations from "@/components/locations/BusinessLocations";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { apiClient } from "@/lib/api";
 import type { GoogleAccount, GoogleLink, GoogleLocation, GoogleStatus, LocationSummary } from "@/lib/contracts";
@@ -27,8 +29,11 @@ const formatDate = (value?: string | null) => (value ? new Date(value).toLocaleS
 function syncText(link: GoogleLink) {
   const last = link.reviews_synced_at ? formatDate(link.reviews_synced_at) : null;
   if (link.reviews_sync_state === "running") return "Reviews are being synchronized now";
+  if (link.reviews_sync_state === "partial") {
+    return `Some new reviews were skipped because the plan allowance was reached${last ? `. Last synchronized on ${last}` : ""}`;
+  }
   if (link.reviews_sync_state === "failed") {
-    return `The last review synchronization failed${last ? `. It last worked on ${last}` : ", and none has worked yet"}`;
+    return `The last review synchronization failed${link.reviews_sync_error ? ` (${link.reviews_sync_error})` : ""}${last ? `. It last worked on ${last}` : ", and none has worked yet"}`;
   }
   return last ? `Reviews last synchronized on ${last}` : "Reviews were never synchronized";
 }
@@ -38,6 +43,10 @@ export default function GoogleProfile() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncingId, setSyncingId] = useState<number | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    { type: "disconnect" } | { type: "unlink"; link: GoogleLink } | null
+  >(null);
+  const [locationsRefreshKey, setLocationsRefreshKey] = useState(0);
   const started = useRef(false);
 
   const loadStatus = useCallback(async () => {
@@ -48,6 +57,11 @@ export default function GoogleProfile() {
       setLoadError(messageOf(err));
     }
   }, []);
+
+  const refreshGoogleStatus = useCallback(async () => {
+    await loadStatus();
+    setLocationsRefreshKey((key) => key + 1);
+  }, [loadStatus]);
 
   useEffect(() => {
     if (started.current) return;
@@ -70,9 +84,9 @@ export default function GoogleProfile() {
           toast.error(messageOf(err));
         }
       }
-      await loadStatus();
+      await refreshGoogleStatus();
     })();
-  }, [loadStatus]);
+  }, [refreshGoogleStatus]);
 
   const connect = async () => {
     setBusy(true);
@@ -88,7 +102,6 @@ export default function GoogleProfile() {
   };
 
   const disconnect = async () => {
-    if (!confirm("Disconnect Google? Linked locations will be unlinked.")) return;
     setBusy(true);
     try {
       const { revoked_at_google } = await apiClient<{ revoked_at_google: boolean }>("/google/disconnect", {
@@ -102,7 +115,8 @@ export default function GoogleProfile() {
           { duration: 10000 },
         );
       }
-      await loadStatus();
+      await refreshGoogleStatus();
+      setPendingAction(null);
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
@@ -114,7 +128,9 @@ export default function GoogleProfile() {
     setBusy(true);
     try {
       await apiClient(`/google/links/${locationId}`, { method: "DELETE" });
-      await loadStatus();
+      toast.success("Google profile unlinked. Your TickReply location and reviews remain.");
+      await refreshGoogleStatus();
+      setPendingAction(null);
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
@@ -132,7 +148,7 @@ export default function GoogleProfile() {
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
-      await loadStatus();
+      await refreshGoogleStatus();
       setSyncingId(null);
       setBusy(false);
     }
@@ -156,6 +172,7 @@ export default function GoogleProfile() {
             <><Loader2 className="size-5 animate-spin" /> Checking your Google connection...</>
           )}
         </div>
+        <BusinessLocations refreshKey={locationsRefreshKey} />
       </>
     );
   }
@@ -194,7 +211,7 @@ export default function GoogleProfile() {
             </button>
             {hasConnection && (
               <button
-                onClick={disconnect}
+                onClick={() => setPendingAction({ type: "disconnect" })}
                 disabled={busy}
                 className="rounded-full border border-destructive/30 text-destructive px-4 py-2 text-sm font-medium inline-flex items-center gap-2 disabled:opacity-50"
               >
@@ -242,17 +259,20 @@ export default function GoogleProfile() {
         </div>
       </div>
 
+      <BusinessLocations refreshKey={locationsRefreshKey} />
+
       {status.links.length > 0 && (
         <div className="card-soft p-8 mt-6">
           <h3 className="font-serif text-xl">Linked locations</h3>
           <p className="text-sm text-muted-foreground mt-1 mb-4">
             {status.review_sync_available
-              ? "Synchronizing copies new and changed reviews from Google. It publishes nothing."
-              : "Copying reviews from Google is not available yet, so new Google reviews do not appear in TickReply."}
+              ? "Eligible linked locations can be synchronized. It copies reviews and publishes nothing."
+              : "Copying reviews from Google is not available yet. No linked location is currently eligible for review synchronization. Check plan access and server configuration."}
           </p>
           <ul className="divide-y divide-border">
             {status.links.map((link) => {
               const running = syncingId === link.location_id || link.reviews_sync_state === "running";
+              const syncAvailable = link.in_plan !== false && (link.review_sync_available ?? status.review_sync_available);
               return (
                 <li key={link.location_id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
                   <div className="min-w-0">
@@ -268,17 +288,24 @@ export default function GoogleProfile() {
                     <div className={`text-xs mt-1 ${link.reviews_sync_state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
                       {syncText(link)}
                     </div>
+                    {link.in_plan === false && (
+                      <div className="text-xs mt-1 text-muted-foreground">This location is paused by your plan and cannot be synchronized.</div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2 shrink-0">
                     <button
                       onClick={() => syncReviews(link.location_id)}
-                      disabled={busy || running || !status.review_sync_available || status.status !== "connected"}
+                      disabled={busy || running || !syncAvailable || status.status !== "connected"}
                       className={outlineButton}
                     >
                       <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} />
-                      {!status.review_sync_available ? "Sync not available" : running ? "Synchronizing..." : "Sync reviews"}
+                      {!syncAvailable ? "Sync not available" : running ? "Synchronizing..." : "Sync reviews"}
                     </button>
-                    <button onClick={() => unlink(link.location_id)} disabled={busy} className={outlineButton}>
+                    <button
+                      onClick={() => setPendingAction({ type: "unlink", link })}
+                      disabled={busy}
+                      className={outlineButton}
+                    >
                       <Unlink className="size-3.5" /> Unlink
                     </button>
                   </div>
@@ -289,7 +316,27 @@ export default function GoogleProfile() {
         </div>
       )}
 
-      {status.status === "connected" && <LinkLocations status={status} onChanged={loadStatus} />}
+      {status.status === "connected" && <LinkLocations status={status} onChanged={refreshGoogleStatus} />}
+      <ConfirmActionDialog
+        open={pendingAction !== null}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        title={pendingAction?.type === "disconnect" ? "Disconnect Google?" : "Unlink this Google location?"}
+        description={
+          pendingAction?.type === "disconnect"
+            ? "TickReply will remove the Google authorization and unlink all linked Google locations. Your TickReply locations and stored reviews remain. Google revocation can depend on whether this Google account is shared."
+            : `This removes the Google profile association for ${pendingAction?.type === "unlink" ? pendingAction.link.location_name : "this location"}. The TickReply location and its stored reviews remain.`
+        }
+        confirmLabel={pendingAction?.type === "disconnect" ? "Disconnect Google" : "Unlink location"}
+        pendingLabel={pendingAction?.type === "disconnect" ? "Disconnecting..." : "Unlinking..."}
+        pending={busy}
+        onConfirm={() =>
+          pendingAction?.type === "disconnect"
+            ? disconnect()
+            : pendingAction?.type === "unlink"
+              ? unlink(pendingAction.link.location_id)
+              : undefined
+        }
+      />
     </>
   );
 }

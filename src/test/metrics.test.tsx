@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import Analytics from "@/pages/user/Analytics";
-import Locations from "@/pages/user/Locations";
+import BusinessLocations from "@/components/locations/BusinessLocations";
 import Overview from "@/pages/user/Overview";
 import AdminOverview from "@/pages/admin/AdminOverview";
 import { AdminBusinesses, AdminLocations } from "@/pages/admin/AdminPages";
@@ -90,7 +90,7 @@ const location = { id: 1, name: "Main", address: "a", city: "Pune", country: "In
 const noTotals = { rating: null, total_reviews: null, pending_replies: null, negative_reviews: null };
 
 it("Locations shows unavailable counters and an unrated location", async () => {
-  show(<Locations />, [
+  show(<BusinessLocations />, [
     { ...location, ...noTotals },
     { ...location, id: 2, name: "New", rating: null, total_reviews: 0, pending_replies: 0, negative_reviews: 0 },
   ]);

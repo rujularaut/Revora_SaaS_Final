@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Signup from "@/pages/auth/Signup";
 import Contact from "@/pages/marketing/Contact";
+import Home from "@/pages/marketing/Home";
 import MarketingFooter from "@/components/marketing/MarketingFooter";
 import Support from "@/pages/user/Support";
 
@@ -70,6 +71,25 @@ describe("Signup", () => {
     submit();
     await waitFor(() => expect(signup).toHaveBeenCalledWith(expect.objectContaining({ acceptedDocuments: true })));
   });
+
+  it("requires and submits a custom business category when Other is selected", async () => {
+    answer({ open: true, terms_url: null, privacy_url: null });
+    show();
+    await screen.findByText("Start your trial");
+    fillIn();
+    fireEvent.change(screen.getByLabelText("Business category"), { target: { value: "Other" } });
+    const category = screen.getByLabelText("Custom business category *");
+    expect(category).toBeRequired();
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Please enter your business category."));
+    expect(signup).not.toHaveBeenCalled();
+
+    fireEvent.change(category, { target: { value: "Photography studio" } });
+    submit();
+    await waitFor(() => expect(signup).toHaveBeenCalledWith(expect.objectContaining({
+      businessCategory: "Photography studio",
+    })));
+  });
 });
 
 describe("Contact", () => {
@@ -81,5 +101,14 @@ describe("Contact", () => {
     expect(container.querySelector("a[href^='mailto:']")).toBeNull();
     // No documents exist, so the footer must not list any.
     expect(container.textContent).not.toMatch(/Terms|Privacy/);
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+});
+
+describe("Home", () => {
+  it("does not ask visitors to sign up to view pricing", () => {
+    render(<MemoryRouter><Home /></MemoryRouter>);
+    expect(document.body.textContent).not.toContain("Plans and prices are shown in your account.");
+    expect(screen.getByRole("link", { name: /Start 14-day trial/ })).toHaveAttribute("href", "/signup");
   });
 });

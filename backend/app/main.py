@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from sqlalchemy.exc import SQLAlchemyError
-from app.core import whatsapp_outbox
+from app.core import google_review_sync, whatsapp_outbox
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, require_current_schema
 import app.models  # Ensures all model tables are registered
@@ -48,13 +48,24 @@ async def lifespan(app: FastAPI):
         await ensure_development_admin(db)
     # The tests call it themselves.
     alerts = None
+    retention = None
+    review_polling = None
+    if settings.ENVIRONMENT != "test":
+        retention = asyncio.create_task(google_review_sync.run_retention_cleanup())
+    if (
+        settings.ENVIRONMENT != "test"
+        and settings.GOOGLE_REVIEW_SYNC_PILOT_ENABLED
+        and settings.GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS
+    ):
+        review_polling = asyncio.create_task(google_review_sync.run_pilot_polling())
     if settings.WHATSAPP_NOTIFICATIONS_ENABLED and settings.ENVIRONMENT != "test":
         alerts = asyncio.create_task(whatsapp_outbox.run())
     yield
-    if alerts is not None:
-        alerts.cancel()
-        with suppress(asyncio.CancelledError):
-            await alerts
+    for task in (alerts, retention, review_polling):
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
     # Shutdown actions
     print(f"[STOP] Shutting down {settings.PROJECT_NAME}...")
 

@@ -192,7 +192,7 @@ class SubscriptionResponse(BaseModel):
     locations_limit: int
     locations_used: int
     reviews_limit: int
-    #: Added by hand. Reviews from Google are not counted.
+    #: Manual reviews and newly imported Google reviews used this month.
     reviews_used: int
     prices_confirmed: bool
     features: List[str]

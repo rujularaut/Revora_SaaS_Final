@@ -20,9 +20,12 @@ class GoogleLinkResponse(BaseModel):
     location_name: str
     google_location: str
     google_title: str
+    in_plan: bool = False
+    review_sync_available: bool = False
     # The latest synchronization of its reviews, and when one last succeeded.
-    reviews_sync_state: Literal["never", "running", "succeeded", "failed"] = "never"
+    reviews_sync_state: Literal["never", "running", "succeeded", "partial", "failed"] = "never"
     reviews_synced_at: Optional[datetime] = None
+    reviews_sync_error: Optional[str] = None
 
 
 class GoogleStatusResponse(BaseModel):
@@ -31,7 +34,7 @@ class GoogleStatusResponse(BaseModel):
     # False when the stored state could not be confirmed with Google just now.
     verified: bool = False
     testing_mode: bool
-    # False: the server refuses to copy reviews, see GOOGLE_REVIEW_SYNC_ENABLED.
+    # False: the server refuses to copy reviews for this business/location.
     review_sync_available: bool = False
     google_email: Optional[str] = None
     connected_at: Optional[datetime] = None
@@ -60,7 +63,7 @@ class GoogleLocationResponse(BaseModel):
 
 
 class GoogleReviewSyncResponse(BaseModel):
-    """Only returned when every review on Google was read and those since linking were stored."""
+    """Returned when Google's complete listing was read; plan-limited new reviews are reported."""
     location_id: int
     started_at: datetime
     finished_at: datetime
@@ -68,9 +71,11 @@ class GoogleReviewSyncResponse(BaseModel):
     created: int
     updated: int
     unchanged: int
+    skipped: int = 0
+    skipped_reason: Optional[Literal["REVIEW_LIMIT_REACHED"]] = None
     # Stored earlier but no longer listed by Google. They are kept.
     not_returned: int
-    # Written before the location was linked. They were not stored.
+    # Retained for response compatibility; currently always zero.
     not_imported: int = 0
 
 

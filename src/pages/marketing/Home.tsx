@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Sparkles, MessageSquare, ShieldCheck, Star, CheckCircle2 } from "lucide-react";
+import { ArrowRight, Sparkles, MessageSquare, ShieldCheck } from "lucide-react";
 
 const steps = [
   { n: "01", t: "Connect", d: "Link your Google Business Profile through Google's own sign-in. We never see your password." },
@@ -71,17 +71,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Pricing teaser */}
-      <section className="container py-20">
-        <div className="card-soft p-10 md:p-14 text-center max-w-3xl mx-auto bg-gradient-to-br from-card to-secondary/40">
-          <Star className="size-6 text-bloom mx-auto" />
-          <h2 className="editorial-h2 mt-4">Try it for <span className="italic">14 days</span></h2>
-          <p className="mt-4 text-muted-foreground">Plans and prices are shown in your account. You pay nothing until you choose one.</p>
-          <Link to="/signup" className="mt-8 inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground px-7 py-3.5 font-medium">
-            Create an account <ArrowRight className="size-4" />
-          </Link>
-        </div>
-      </section>
     </>
   );
 }
@@ -101,12 +90,6 @@ function ReviewExample({ name, stars, text, draft }: { name: string; stars: numb
         <div className="mt-4 bg-card border border-border/60 rounded-lg p-4">
           <div className="text-[10px] font-bold tracking-widest text-bloom uppercase mb-2">Suggested Reply</div>
           <p className="text-sm text-foreground/70 mb-4">{draft}</p>
-          {/* A picture of the buttons: they do nothing here. */}
-          <div className="flex flex-wrap gap-2 select-none" aria-hidden="true">
-            <span className="rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"><CheckCircle2 className="size-3" /> Approve reply</span>
-            <span className="rounded-md border border-border px-3 py-1.5 text-xs">Edit</span>
-            <span className="rounded-md border border-border px-3 py-1.5 text-xs">Skip</span>
-          </div>
         </div>
       )}
     </div>

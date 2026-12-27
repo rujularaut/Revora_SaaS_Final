@@ -67,6 +67,7 @@ def _alert_delivery(r: Review) -> Optional[AlertDelivery]:
 
 def map_review_to_response(r: Review) -> ReviewResponse:
     loc_name = r.location.name if r.location else f"Branch #{r.location_id}"
+    is_google_review = r.google_review_id is not None
     return ReviewResponse(
         id=r.id,
         reviewer_name=r.reviewer_name,
@@ -83,6 +84,14 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         location_id=r.location_id,
         location_name=loc_name,
         business_id=r.business_id,
+        ai_suggestions_available=(
+            not is_google_review
+            or (
+                settings.google_review_ai_enabled_for(r.business_id, r.location_id)
+                and r.google_removed_at is None
+                and r.reply_stage not in ("PUBLISHED", "REPLIED_ON_GOOGLE", "UNCONFIRMED")
+            )
+        ),
         ai_engine=r.ai_engine,
         ai_model=r.ai_model,
         ai_tone=r.ai_tone,
@@ -99,7 +108,7 @@ def map_review_to_response(r: Review) -> ReviewResponse:
         edited_reply=(
             r.final_reply_text if r.action_status == "EDITED" else None
         ),
-        from_google=r.google_review_id is not None,
+        from_google=is_google_review,
         reply_stage=r.reply_stage,
         google_reply_text=r.google_reply_text,
         google_reply_violation=r.google_reply_violation,
@@ -488,14 +497,24 @@ async def regenerate_ai_reply(
     if not review:
         raise HTTPException(status_code=404, detail="Review not found")
     await require_location(db, entitlement, business.id, review.location_id)
-    if review.google_review_id is not None and not settings.GOOGLE_REVIEW_AI_ALLOWED:
-        # Google has not confirmed that its review content may be sent to an AI provider.
+    is_google_review = review.google_review_id is not None
+    if is_google_review and not settings.google_review_ai_enabled_for(business.id, review.location_id):
+        # The global gate stays off; only the separately allowlisted pilot can pass this check.
         raise HTTPException(
             status_code=403,
             detail={
                 "detail": "AI suggestions are not available for Google reviews. Please write the reply yourself.",
                 "code": "GOOGLE_REVIEW_AI_DISABLED",
             },
+        )
+    if is_google_review and (
+        review.google_removed_at is not None
+        or review.reply_stage in ("PUBLISHED", "REPLIED_ON_GOOGLE", "UNCONFIRMED")
+    ):
+        raise coded_error(
+            409,
+            "GOOGLE_REVIEW_NOT_ELIGIBLE",
+            "This Google review is no longer eligible for a new AI draft.",
         )
     ai_settings = await _ai_settings(db, business.id)
     before, draft_before = _basis_of_draft(review), _draft_of(review)
@@ -505,9 +524,10 @@ async def regenerate_ai_reply(
     ai_result = await generate_ai_reply(
         review_text=review.text or "",
         rating=review.rating,
-        customer_name=review.reviewer_name,
+        customer_name="" if is_google_review else review.reviewer_name,
         business_name=business.name,
         template_fallback=False,
+        allow_provider_fallback=not is_google_review,
         **ai_settings,
     )
     if not ai_result["reply"]:

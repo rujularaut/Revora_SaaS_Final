@@ -72,12 +72,14 @@ class GoogleLocationLink(TimeStampedModel):
 
     @property
     def reviews_sync_state(self) -> str:
-        """The latest synchronization: never | running | succeeded | failed."""
+        """The latest synchronization: never | running | succeeded | partial | failed."""
         if self.reviews_sync_started_at is None:
             return "never"
         if self.reviews_sync_finished_at is None:
             running = datetime.now(timezone.utc) - self.reviews_sync_started_at < REVIEWS_SYNC_ABANDONED_AFTER
             return "running" if running else "failed"
+        if self.reviews_sync_error == "REVIEW_LIMIT_REACHED":
+            return "partial"
         return "failed" if self.reviews_sync_error else "succeeded"
 
 

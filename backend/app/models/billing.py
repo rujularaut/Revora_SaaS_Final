@@ -195,8 +195,7 @@ class PaymentEvent(Base):
 
 
 class MonthlyUsage(Base):
-    """How many reviews a business added by hand in a calendar month. Only ever counted up, and
-    never for reviews from Google."""
+    """How many manual or newly imported Google reviews a business added in a calendar month."""
     __tablename__ = "monthly_usage"
 
     business_id: Mapped[int] = mapped_column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True)

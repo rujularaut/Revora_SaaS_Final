@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { LoadState } from "@/components/dashboard/LoadState";
@@ -16,9 +16,18 @@ import {
   CheckSquare,
   Square,
   Plus,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import type { LocationSummary, ReviewPage, ReviewResponse } from "@/lib/contracts";
+import type {
+  GoogleLink,
+  GoogleReviewSyncResult,
+  GoogleStatus,
+  LocationSummary,
+  ReviewPage,
+  ReviewResponse,
+} from "@/lib/contracts";
 import { AT_GOOGLE, REPLY_STAGES } from "@/lib/reply-stage";
 import { sourceLabel } from "@/lib/reviews";
 import { messageOf, useLoad } from "@/hooks/use-load";
@@ -39,8 +48,16 @@ const TABS = [
 ];
 const FILTERS = ["stage", "search", "location_id", "rating", "source", "sentiment"];
 const PAGE_SIZE = 8;
+const REVIEW_REFRESH_INTERVAL_MS = 60_000;
 const selectClass =
   "min-w-0 text-xs rounded-full border border-input bg-background px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary";
+
+interface GoogleSyncOutcome {
+  locationId: number;
+  locationName: string;
+  result?: GoogleReviewSyncResult;
+  error?: string;
+}
 
 export default function Reviews() {
   // The filters live in the URL, so links from other pages and the back button work.
@@ -51,6 +68,7 @@ export default function Reviews() {
     if (value) query.set(name, value);
   }
   const filters = query.toString();
+  const hasFilters = FILTERS.some((name) => Boolean(searchParams.get(name)));
   const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "", 10) || 1);
   if (page > 1) query.set("page", String(page));
   query.set("page_size", String(PAGE_SIZE));
@@ -58,14 +76,48 @@ export default function Reviews() {
   const load = useLoad<ReviewPage>(path);
   const { reload } = load;
   const locations = useLoad<LocationOption[]>("/locations");
+  const google = useLoad<GoogleStatus>("/google/status");
+  const { reload: reloadGoogle } = google;
+  const googleData = google.data;
 
   const [active, setActive] = useState<ReviewResponse | null>(null);
   // "new", or the review that is being changed
   const [form, setForm] = useState<"new" | ReviewResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedGoogleLocationIds, setSelectedGoogleLocationIds] = useState<number[]>([]);
+  const [googleSyncingLocationId, setGoogleSyncingLocationId] = useState<number | null>(null);
+  const [googleSyncOutcomes, setGoogleSyncOutcomes] = useState<GoogleSyncOutcome[]>([]);
+
+  const eligibleGoogleLinks = (googleData?.links ?? []).filter(
+    (link) => link.in_plan !== false && (link.review_sync_available ?? googleData?.review_sync_available)
+  );
+  const selectedGoogleLinks = eligibleGoogleLinks.filter((link) => selectedGoogleLocationIds.includes(link.location_id));
 
   useEffect(() => setSelectedIds([]), [path]);
+
+  useEffect(() => {
+    const availableIds = (googleData?.links ?? [])
+      .filter((link) => link.in_plan !== false && (link.review_sync_available ?? googleData?.review_sync_available))
+      .map((link) => link.location_id);
+    setSelectedGoogleLocationIds((selected) => {
+      const retained = selected.filter((id) => availableIds.includes(id));
+      return retained.length ? retained : availableIds.length === 1 ? availableIds : [];
+    });
+  }, [googleData]);
+
+  useEffect(() => {
+    const availableLinks = (googleData?.links ?? [])
+      .filter((link) => link.in_plan !== false && (link.review_sync_available ?? googleData?.review_sync_available));
+    if (!availableLinks.length || googleData?.status !== "connected") return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        reload();
+        reloadGoogle();
+      }
+    }, REVIEW_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [googleData, reloadGoogle, reload]);
 
   const setPage = useCallback(
     (number: number, replace = false) =>
@@ -147,6 +199,44 @@ export default function Reviews() {
     }
   };
 
+  const syncGoogleReviews = async () => {
+    const outcomes: GoogleSyncOutcome[] = [];
+    setGoogleSyncOutcomes([]);
+    for (const link of selectedGoogleLinks) {
+      setGoogleSyncingLocationId(link.location_id);
+      try {
+        const result = await apiClient<GoogleReviewSyncResult>(`/google/links/${link.location_id}/sync-reviews`, {
+          method: "POST",
+        });
+        outcomes.push({
+          locationId: link.location_id,
+          locationName: link.location_name,
+          result,
+        });
+      } catch (err) {
+        outcomes.push({
+          locationId: link.location_id,
+          locationName: link.location_name,
+          error: messageOf(err),
+        });
+      }
+      setGoogleSyncOutcomes([...outcomes]);
+    }
+    setGoogleSyncingLocationId(null);
+    await google.reload();
+    if (page > 1) setPage(1);
+    else reload();
+
+    const imported = outcomes.reduce((total, outcome) => total + (outcome.result?.created ?? 0), 0);
+    const updated = outcomes.reduce((total, outcome) => total + (outcome.result?.updated ?? 0), 0);
+    const skipped = outcomes.reduce((total, outcome) => total + (outcome.result?.skipped ?? 0), 0);
+    if (imported > 0) toast.success(`${imported} new Google review${imported === 1 ? "" : "s"} imported.`);
+    else if (updated > 0) toast.success(`${updated} Google review${updated === 1 ? "" : "s"} updated.`);
+    if (skipped > 0) toast.warning(`${skipped} new Google review${skipped === 1 ? " was" : "s were"} skipped because the plan allowance was reached.`);
+    const failed = outcomes.find((outcome) => outcome.error);
+    if (failed) toast.error(`${failed.locationName}: ${failed.error}`);
+  };
+
   const stage = searchParams.get("stage") ?? "";
   const search = searchParams.get("search") ?? "";
 
@@ -165,6 +255,98 @@ export default function Reviews() {
           </button>
         }
       />
+
+      <section className="card-soft p-4 mb-4 space-y-3" aria-labelledby="google-review-sync-heading">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <h2 id="google-review-sync-heading" className="font-serif text-lg">Google reviews</h2>
+            <p className="text-xs text-muted-foreground mt-1">
+              Import and refresh reviews from your linked Google Business Profile locations. Replies are never published.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={syncGoogleReviews}
+            disabled={!selectedGoogleLinks.length || googleSyncingLocationId !== null || google.data?.status !== "connected"}
+            className="shrink-0 rounded-full border border-border px-4 py-2 text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-muted disabled:opacity-50"
+          >
+            {googleSyncingLocationId !== null
+              ? <Loader2 className="size-3.5 animate-spin" />
+              : <RefreshCw className="size-3.5" />}
+            {googleSyncingLocationId !== null ? "Syncing reviews..." : "Sync Google reviews"}
+          </button>
+        </div>
+
+        {google.loading && <p className="text-xs text-muted-foreground">Checking Google connection and linked locations...</p>}
+        {google.error && <p role="alert" className="text-xs text-destructive">Google sync status could not be loaded: {google.error}</p>}
+        {google.data?.status === "not_connected" && (
+          <p className="text-xs text-muted-foreground">
+            Connect Google in <Link className="underline" to="/app/google">Google Business</Link> before syncing reviews.
+          </p>
+        )}
+        {google.data?.status === "needs_reconnect" && (
+          <p role="alert" className="text-xs text-destructive">Reconnect your Google account in Google Business before syncing.</p>
+        )}
+        {google.data?.status === "connected" && google.data.links.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            No Google locations are linked. Link one from <Link className="underline" to="/app/google">Google Business</Link>.
+          </p>
+        )}
+        {google.data?.status === "connected" && google.data.links.length > 0 && (
+          <div className="space-y-2 border-t border-border/60 pt-3">
+            {google.data.links.map((link: GoogleLink) => {
+              const eligible = eligibleGoogleLinks.some((item) => item.location_id === link.location_id);
+              const syncing = googleSyncingLocationId === link.location_id || link.reviews_sync_state === "running";
+              const outcome = googleSyncOutcomes.find((item) => item.locationId === link.location_id);
+              const lastSync = link.reviews_synced_at ? new Date(link.reviews_synced_at).toLocaleString() : "Never synced";
+              return (
+                <div key={link.location_id} className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 text-xs">
+                  <label className="flex items-start gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      aria-label={`Sync Google reviews for ${link.location_name}`}
+                      checked={selectedGoogleLocationIds.includes(link.location_id)}
+                      disabled={!eligible || googleSyncingLocationId !== null}
+                      onChange={(event) => setSelectedGoogleLocationIds((selected) => (
+                        event.target.checked
+                          ? [...new Set([...selected, link.location_id])]
+                          : selected.filter((id) => id !== link.location_id)
+                      ))}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{link.location_name}</span>
+                      <span className="block text-muted-foreground">Google: {link.google_title} · Last sync: {lastSync}</span>
+                      {!eligible && link.in_plan !== false && (
+                        <span className="block text-muted-foreground">Sync is not enabled for this location.</span>
+                      )}
+                      {link.in_plan === false && <span className="block text-muted-foreground">This location is paused by your plan and cannot be synced.</span>}
+                      {link.reviews_sync_state === "partial" && (
+                        <span className="block text-amber-700">Some new reviews were skipped because the plan allowance was reached.</span>
+                      )}
+                      {link.reviews_sync_state === "failed" && (
+                        <span role="alert" className="block text-destructive">
+                          Last sync failed{link.reviews_sync_error ? ` (${link.reviews_sync_error})` : ""}.
+                        </span>
+                      )}
+                      {syncing && <span className="block text-primary">Synchronizing this location...</span>}
+                    </span>
+                  </label>
+                  {outcome && (
+                    <span
+                      aria-live="polite"
+                      className={`sm:text-right ${outcome.error ? "text-destructive" : "text-muted-foreground"}`}
+                    >
+                      {outcome.error
+                        ? `Sync failed: ${outcome.error}`
+                        : `${outcome.result?.created ?? 0} imported · ${outcome.result?.updated ?? 0} updated · ${outcome.result?.skipped ?? 0} skipped${outcome.result?.skipped_reason ? " (plan limit)" : ""}`}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="card-soft p-4 mb-4 space-y-3">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -266,6 +448,15 @@ export default function Reviews() {
               ))}
             </select>
           </div>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => setSearchParams({})}
+              className="shrink-0 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              Reset filters
+            </button>
+          )}
         </div>
       </div>
 

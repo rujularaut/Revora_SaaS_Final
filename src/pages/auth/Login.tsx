@@ -51,10 +51,6 @@ export default function Login() {
           <Link to="/signup" className="text-foreground underline font-medium">
             Create an account
           </Link>{" "}
-          ·{" "}
-          <Link to="/admin/login" className="text-foreground underline font-medium">
-            Admin login
-          </Link>
         </>
       }
     >
@@ -64,7 +60,7 @@ export default function Login() {
           type="email"
           name="email"
           value={email}
-          onChange={(e: any) => setEmail(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEmail(e.target.value)}
           placeholder="you@business.com"
           required
         />
@@ -73,7 +69,7 @@ export default function Login() {
           type="password"
           name="password"
           value={password}
-          onChange={(e: any) => setPassword(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
           placeholder="••••••••"
           required
         />

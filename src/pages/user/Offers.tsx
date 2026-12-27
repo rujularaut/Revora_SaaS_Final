@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
+import { ConfirmActionDialog } from "@/components/dashboard/ConfirmActionDialog";
 import { Tag, Loader2, Copy, Check, Sparkles, Plus, Trash2, ToggleLeft, ToggleRight, X } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { toast } from "sonner";
+import { messageOf } from "@/hooks/use-load";
 
 interface OfferItem {
   id: number;
@@ -22,6 +24,8 @@ export default function Offers() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<OfferItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [newTitle, setNewTitle] = useState("");
   const [newDiscount, setNewDiscount] = useState("15% OFF");
@@ -64,14 +68,18 @@ export default function Offers() {
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm("Are you sure you want to delete this offer campaign?")) return;
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiClient(`/offers/${id}`, { method: "DELETE" });
-      setOffers((prev) => prev.filter((o) => o.id !== id));
+      await apiClient(`/offers/${deleteTarget.id}`, { method: "DELETE" });
+      setOffers((prev) => prev.filter((o) => o.id !== deleteTarget.id));
       toast.success("Offer campaign deleted.");
+      setDeleteTarget(null);
     } catch (err) {
-      toast.error("Failed to delete offer.");
+      toast.error(messageOf(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -171,7 +179,8 @@ export default function Offers() {
                         )}
                       </button>
                       <button
-                        onClick={() => handleDelete(o.id)}
+                        onClick={() => setDeleteTarget(o)}
+                        aria-label={`Delete offer ${o.title}`}
                         className="text-muted-foreground hover:text-rose-500 transition p-1"
                         title="Delete Offer"
                       >
@@ -308,6 +317,20 @@ export default function Offers() {
           </div>
         </div>
       )}
+      <ConfirmActionDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={`Delete ${deleteTarget?.title ?? "this offer"}?`}
+        description={
+          deleteTarget
+            ? `This permanently deletes the "${deleteTarget.title}" offer campaign and its saved promo code ${deleteTarget.code} from TickReply.`
+            : "This permanently deletes the offer campaign from TickReply."
+        }
+        confirmLabel="Delete offer"
+        pendingLabel="Deleting..."
+        pending={deleting}
+        onConfirm={handleDelete}
+      />
     </>
   );
 }

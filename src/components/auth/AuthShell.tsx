@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { ReactNode } from "react";
+import type { InputHTMLAttributes, ReactNode } from "react";
+import { BackButton } from "@/components/navigation/BackButton";
 
 export function AuthShell({
   title,
@@ -26,6 +27,9 @@ export function AuthShell({
 
       {/* Auth Form */}
       <div className="w-full max-w-sm">
+        <div className="mb-5">
+          <BackButton />
+        </div>
         <h1 className="font-serif text-4xl">{title}</h1>
         <p className="mt-2 text-muted-foreground">{subtitle}</p>
 
@@ -40,11 +44,16 @@ export function AuthShell({
     </div>
   );
 }
-export function Field({ label, ...rest }: any) {
+interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
+  label: string;
+}
+
+export function Field({ label, id, name, ...rest }: FieldProps) {
+  const fieldId = id ?? name;
   return (
     <div>
-      <label className="text-sm font-medium">{label}</label>
-      <input {...rest} className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+      <label htmlFor={fieldId} className="text-sm font-medium">{label}</label>
+      <input id={fieldId} name={name} {...rest} className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { REPLY_STAGES } from "@/lib/reply-stage";
 import { messageOf, useLoad } from "@/hooks/use-load";
 import { AdminTable } from "@/pages/admin/AdminTable";
 import type { AdminOverviewData } from "@/lib/admin";
+import { isCustomerPlan } from "@/lib/billing";
 
 // 1. AdminBusinesses Component
 interface BusinessRow {
@@ -164,6 +165,7 @@ export function AdminSubscriptions() {
 // 6. AdminPlans Component
 interface PlanRow {
   id: string;
+  slug: string;
   name: string;
   price_inr: number;
   price_usd: number;
@@ -173,29 +175,38 @@ interface PlanRow {
   is_active: boolean;
 }
 
-export function AdminPlans() {
+export function AdminPlans({ compact = false }: { compact?: boolean } = {}) {
   const load = useLoad<PlanRow[]>("/admin/plans");
   return (
     <>
-      <PageHeader title="Plans" subtitle="Prices and limits, as the server applies them. The features are only a text." />
+      {!compact && <PageHeader title="Plans" subtitle="Prices and limits, as the server applies them. The features are only a text." />}
       <LoadState load={load} loading="Loading plans...">
         {(plans) => (
-          <div className="grid md:grid-cols-3 gap-4">
-            {plans.map((p) => (
-              <div key={p.id} className="card-soft p-6">
-                <h3 className="font-serif text-2xl">{p.name}</h3>
-                <div className="mt-3 text-sm text-muted-foreground">
-                  ₹{p.price_inr.toLocaleString()}/mo · ${p.price_usd}/mo
-                </div>
-                <ul className="mt-4 text-sm space-y-1.5 text-foreground/80">
-                  <li>{p.locations_limit} {p.locations_limit === 1 ? "location" : "locations"} limit</li>
-                  <li>{p.reviews_limit.toLocaleString()} reviews/mo</li>
-                  {(p.features || []).map((f) => <li key={f}>✓ {f}</li>)}
-                </ul>
-                <StatusBadge tone={p.is_active ? "active" : "skipped"} className="mt-4">{p.is_active ? "Active" : "Inactive"}</StatusBadge>
+          <>
+            <p role="status" className="rounded-lg bg-muted/50 p-4 text-sm text-muted-foreground mb-4">
+              Plan editing is unavailable because the backend currently exposes no plan-update endpoint.
+            </p>
+            {plans.filter(isCustomerPlan).length === 0 ? (
+              <EmptyState icon={Inbox} title="No Growth or Pro plans" message="The backend did not return either customer plan." />
+            ) : (
+              <div className="grid md:grid-cols-2 gap-4">
+                {plans.filter(isCustomerPlan).map((p) => (
+                  <div key={p.id} className="card-soft p-6">
+                    <h3 className="font-serif text-2xl">{p.name}</h3>
+                    <div className="mt-3 text-sm text-muted-foreground">
+                      ₹{p.price_inr.toLocaleString()}/mo · ${p.price_usd}/mo
+                    </div>
+                    <ul className="mt-4 text-sm space-y-1.5 text-foreground/80">
+                      <li>{p.locations_limit} {p.locations_limit === 1 ? "location" : "locations"} limit</li>
+                      <li>{p.reviews_limit.toLocaleString()} reviews/mo</li>
+                      {(p.features || []).map((f) => <li key={f}>✓ {f}</li>)}
+                    </ul>
+                    <StatusBadge tone={p.is_active ? "active" : "skipped"} className="mt-4">{p.is_active ? "Active" : "Inactive"}</StatusBadge>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </LoadState>
     </>

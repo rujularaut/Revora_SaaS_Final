@@ -1,15 +1,15 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { PageHeader } from "@/components/dashboard/StatCard";
 import { LoadError } from "@/components/dashboard/LoadState";
 import { StatusBadge, autoTone } from "@/components/dashboard/StatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmActionDialog } from "@/components/dashboard/ConfirmActionDialog";
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
 import { formatMetric, UNAVAILABLE, type Metric } from "@/lib/metrics";
 import { messageOf } from "@/hooks/use-load";
 import { toast } from "sonner";
-import { Plus, Link2, MapPin, MessageCircle, Settings2, BarChart3, Trash2, Loader2, ArrowRight } from "lucide-react";
+import { Plus, MapPin, MessageCircle, Settings2, Trash2, Loader2, ArrowRight } from "lucide-react";
 
 interface LocationItem {
   id: number;
@@ -28,12 +28,14 @@ interface LocationItem {
   in_plan: boolean;
 }
 
-export default function Locations() {
+export default function BusinessLocations({ refreshKey = 0 }: { refreshKey?: number } = {}) {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [openAdd, setOpenAdd] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LocationItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [editingLocation, setEditingLocation] = useState<LocationItem | null>(null);
   const navigate = useNavigate();
 
@@ -46,7 +48,7 @@ export default function Locations() {
     whatsapp: "",
   });
 
-  const fetchLocations = async () => {
+  const fetchLocations = useCallback(async () => {
     try {
       setLoading(true);
       const data = await apiClient<LocationItem[]>("/locations");
@@ -57,11 +59,11 @@ export default function Locations() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchLocations();
-  }, []);
+    void fetchLocations();
+  }, [fetchLocations, refreshKey]);
 
   const handleCountryChange = (countryName: string) => {
     const config = getCountryByName(countryName);
@@ -139,137 +141,134 @@ export default function Locations() {
     }
   };
 
-  const handleDelete = async (id: number, name: string) => {
-    if (!confirm(`Are you sure you want to delete "${name}"?`)) return;
-
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiClient(`/locations/${id}`, { method: "DELETE" });
-      setLocations((prev) => prev.filter((l) => l.id !== id));
+      await apiClient(`/locations/${deleteTarget.id}`, { method: "DELETE" });
+      setLocations((prev) => prev.filter((l) => l.id !== deleteTarget.id));
       toast.success("Location deleted.");
+      setDeleteTarget(null);
     } catch (err) {
       toast.error(messageOf(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
     <>
-      <PageHeader
-        title="Locations & Outlets"
-        subtitle="Your outlets, and how their reviews are handled."
-        actions={
-          <>
-            <button
-              onClick={() => navigate("/app/google")}
-              className="rounded-full border border-border px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-muted transition"
-            >
-              <Link2 className="size-3.5" /> Google connection
-            </button>
-            <button
-              onClick={() => setOpenAdd(true)}
-              className="rounded-full bg-primary text-primary-foreground px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition shadow-xs"
-            >
-              <Plus className="size-3.5" /> Add Location
-            </button>
-          </>
-        }
-      />
-
-      {loading ? (
-        <div className="flex items-center justify-center p-16 text-muted-foreground gap-2">
-          <Loader2 className="size-5 animate-spin" />
-          <span>Loading locations...</span>
-        </div>
-      ) : loadError ? (
-        <LoadError message={loadError} onRetry={fetchLocations} />
-      ) : locations.length === 0 ? (
-        <div className="card-soft p-12 text-center text-muted-foreground space-y-3">
-          <MapPin className="size-8 mx-auto text-primary/40" />
-          <p className="text-sm font-medium">No business locations added yet.</p>
+      <section aria-labelledby="business-locations-heading" className="mt-6">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 id="business-locations-heading" className="font-serif text-xl">Business locations</h2>
+            <p className="text-sm text-muted-foreground mt-1">Your outlets and how their reviews are handled.</p>
+          </div>
           <button
             onClick={() => setOpenAdd(true)}
-            className="rounded-full bg-primary text-primary-foreground px-5 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+            className="rounded-full bg-primary text-primary-foreground px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition shadow-xs"
           >
-            <Plus className="size-3.5" /> Add First Location
+            <Plus className="size-3.5" /> Add Location
           </button>
         </div>
-      ) : (
-        <div className="grid md:grid-cols-2 gap-5">
-          {locations.map((l) => (
-            <div key={l.id} className="card-soft p-6 transition hover:shadow-md border border-border/80 flex flex-col justify-between">
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <MapPin className="size-4 text-primary shrink-0" />
-                      <h3 className="font-serif text-xl font-semibold">{l.name}</h3>
+        {loading ? (
+          <div className="flex items-center justify-center p-16 text-muted-foreground gap-2">
+            <Loader2 className="size-5 animate-spin" />
+            <span>Loading locations...</span>
+          </div>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={fetchLocations} />
+        ) : locations.length === 0 ? (
+          <div className="card-soft p-12 text-center text-muted-foreground space-y-3">
+            <MapPin className="size-8 mx-auto text-primary/40" />
+            <p className="text-sm font-medium">No business locations added yet.</p>
+            <button
+              onClick={() => setOpenAdd(true)}
+              className="rounded-full bg-primary text-primary-foreground px-5 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+            >
+              <Plus className="size-3.5" /> Add First Location
+            </button>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-5">
+            {locations.map((l) => (
+              <div key={l.id} className="card-soft p-6 transition hover:shadow-md border border-border/80 flex flex-col justify-between">
+                <div>
+                  <div className="flex justify-between items-start mb-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <MapPin className="size-4 text-primary shrink-0" />
+                        <h3 className="font-serif text-xl font-semibold">{l.name}</h3>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {l.address} · {l.city}, {l.country || "India"}
+                      </p>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {l.address} · {l.city}, {l.country || "India"}
+                    <div className="flex gap-1.5">
+                      {l.in_plan === false && <StatusBadge tone="skipped">Paused</StatusBadge>}
+                      <StatusBadge tone={autoTone(l.status)}>{l.status}</StatusBadge>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3 py-4 border-y border-border/60">
+                    <Stat label="Rating" value={l.rating == null ? "—" : `${l.rating.toFixed(1)}★`} />
+                    <Stat label="Reviews" value={formatMetric(l.total_reviews)} />
+                    <Stat label="Pending" value={formatMetric(l.pending_replies)} />
+                    <Stat label="Negative" value={formatMetric(l.negative_reviews)} isNegative={!!l.negative_reviews} />
+                  </div>
+                  {l.in_plan === false && (
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      Your plan covers fewer locations. This one can be seen and deleted, but not used until you choose a larger plan or
+                      delete another location.
                     </p>
-                  </div>
-                  <div className="flex gap-1.5">
-                    {l.in_plan === false && <StatusBadge tone="skipped">Paused</StatusBadge>}
-                    <StatusBadge tone={autoTone(l.status)}>{l.status}</StatusBadge>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-4 gap-3 py-4 border-y border-border/60">
-                  <Stat label="Rating" value={l.rating == null ? "—" : `${l.rating.toFixed(1)}★`} />
-                  <Stat label="Reviews" value={formatMetric(l.total_reviews)} />
-                  <Stat label="Pending" value={formatMetric(l.pending_replies)} />
-                  <Stat label="Negative" value={formatMetric(l.negative_reviews)} isNegative={!!l.negative_reviews} />
-                </div>
-                {l.in_plan === false && (
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    Your plan covers fewer locations. This one can be seen and deleted, but not used until you choose a larger plan or
-                    delete another location.
-                  </p>
-                )}
-                {l.total_reviews == null && (
-                  <p className="mt-2 text-[11px] text-muted-foreground">{UNAVAILABLE} for locations linked to Google.</p>
-                )}
-              </div>
-
-              <div className="mt-5 flex items-center justify-between text-xs pt-2">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground">Mode:</span>
-                    <StatusBadge tone="bloom">{l.auto_reply_mode || "Safe"}</StatusBadge>
-                  </div>
-                  {l.whatsapp && (
-                    <div className="flex items-center gap-1.5 text-muted-foreground text-[11px]">
-                      <MessageCircle className="size-3 text-emerald-500" /> {l.whatsapp}
-                    </div>
+                  )}
+                  {l.total_reviews == null && (
+                    <p className="mt-2 text-[11px] text-muted-foreground">{UNAVAILABLE} for locations linked to Google.</p>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => navigate(`/app/reviews?location_id=${l.id}`)}
-                    className="rounded-full border border-border px-3 py-1.5 text-[11px] font-medium hover:bg-muted transition flex items-center gap-1"
-                  >
-                    View Reviews <ArrowRight className="size-3" />
-                  </button>
-                  <button
-                    onClick={() => openEdit(l)}
-                    className="p-1.5 hover:bg-muted text-muted-foreground rounded-lg transition"
-                    title="Edit location"
-                  >
-                    <Settings2 className="size-4" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(l.id, l.name)}
-                    className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition"
-                    title="Delete location"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
+                <div className="mt-5 flex items-center justify-between text-xs pt-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">Mode:</span>
+                      <StatusBadge tone="bloom">{l.auto_reply_mode || "Safe"}</StatusBadge>
+                    </div>
+                    {l.whatsapp && (
+                      <div className="flex items-center gap-1.5 text-muted-foreground text-[11px]">
+                        <MessageCircle className="size-3 text-emerald-500" /> {l.whatsapp}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => navigate(`/app/reviews?location_id=${l.id}`)}
+                      className="rounded-full border border-border px-3 py-1.5 text-[11px] font-medium hover:bg-muted transition flex items-center gap-1"
+                    >
+                      View Reviews <ArrowRight className="size-3" />
+                    </button>
+                    <button
+                      onClick={() => openEdit(l)}
+                      className="p-1.5 hover:bg-muted text-muted-foreground rounded-lg transition"
+                      title="Edit location"
+                    >
+                      <Settings2 className="size-4" />
+                    </button>
+                    <button
+                      onClick={() => setDeleteTarget(l)}
+                      aria-label={`Delete ${l.name}`}
+                      className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition"
+                      title="Delete location"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Add Location Modal */}
       <Dialog open={openAdd} onOpenChange={setOpenAdd}>
@@ -469,6 +468,16 @@ export default function Locations() {
           </form>
         </DialogContent>
       </Dialog>
+      <ConfirmActionDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={`Delete ${deleteTarget?.name ?? "this location"}?`}
+        description="This permanently deletes the location, its reviews, and its Google profile link from TickReply. This cannot be undone."
+        confirmLabel="Delete location"
+        pendingLabel="Deleting..."
+        pending={deleting}
+        onConfirm={handleDelete}
+      />
     </>
   );
 }

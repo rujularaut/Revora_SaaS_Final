@@ -57,6 +57,110 @@ def test_ai_never_gets_a_google_review(api, linked, imported, stored, ai):  # no
     assert ai == [] and stored()["r1"] == before
 
 
+def test_google_review_ai_pilot_is_exact_and_local_only(setting):
+    from app.core.config import settings
+
+    setting(
+        GOOGLE_REVIEW_AI_ALLOWED=False,
+        GOOGLE_REVIEW_AI_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_ENABLED=False,
+        GOOGLE_REVIEW_SYNC_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID=18,
+        GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID=17,
+    )
+    assert settings.google_review_ai_enabled_for(18, 17)
+    assert not settings.google_review_ai_enabled_for(19, 17)
+    assert not settings.google_review_ai_enabled_for(18, 16)
+
+    setting(GOOGLE_REVIEW_SYNC_ENABLED=True)
+    assert not settings.google_review_ai_enabled_for(18, 17)
+    setting(ENVIRONMENT="production")
+    assert not settings.google_review_ai_enabled_for(18, 17)
+
+
+def test_google_review_ai_pilot_configuration_preserves_global_flags():
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    config = {
+        "_env_file": None,
+        "DATABASE_URL": "postgresql+asyncpg://test:test@localhost/test",
+        "SECRET_KEY": "test-key-" + "x" * 32,
+        "ENVIRONMENT": "development",
+        "GOOGLE_REVIEW_AI_ALLOWED": False,
+        "GOOGLE_REVIEW_AI_PILOT_ENABLED": True,
+        "GOOGLE_REVIEW_SYNC_ENABLED": False,
+        "GOOGLE_REVIEW_SYNC_PILOT_ENABLED": True,
+        "GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID": 18,
+        "GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID": 17,
+    }
+
+    pilot = Settings(**config)
+    assert pilot.google_review_ai_enabled_for(18, 17)
+    with pytest.raises(ValidationError):
+        Settings(**{**config, "GOOGLE_REVIEW_AI_ALLOWED": True})
+    with pytest.raises(ValidationError):
+        Settings(**{**config, "GOOGLE_REVIEW_SYNC_ENABLED": True})
+
+
+def test_google_review_ai_pilot_generates_without_customer_name_or_provider_fallback(
+    api, linked, imported, stored, setting, monkeypatch
+):
+    from app.core.config import settings
+    from app.routers import reviews
+
+    imported(at(ago(days=1), comment=SECRET_TEXT))
+    before = stored()["r1"]
+    setting(
+        GOOGLE_REVIEW_AI_ALLOWED=False,
+        GOOGLE_REVIEW_AI_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_ENABLED=False,
+        GOOGLE_REVIEW_SYNC_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID=before["business_id"],
+        GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID=before["location_id"],
+    )
+    calls = []
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        return {
+            "reply": "Thank you for sharing your feedback.",
+            "engine": "gemini",
+            "model": "configured-model",
+            "tone": "Professional",
+            "status": "generated",
+        }
+
+    monkeypatch.setattr(reviews, "generate_ai_reply", generate)
+    response = api("POST", f"/reviews/{before['id']}/regenerate-ai", linked)
+
+    assert response.status_code == 200
+    assert response.json()["ai_draft"] == "Thank you for sharing your feedback."
+    assert response.json()["ai_suggestions_available"] is True
+    assert settings.GOOGLE_REVIEW_AI_ALLOWED is False
+    assert calls[0]["customer_name"] == ""
+    assert calls[0]["allow_provider_fallback"] is False
+    assert SECRET_TEXT in calls[0]["review_text"]
+
+
+def test_google_review_ai_pilot_denies_a_different_location(api, linked, imported, stored, setting, ai):
+    imported(at(ago(days=1), comment=SECRET_TEXT))
+    before = stored()["r1"]
+    setting(
+        GOOGLE_REVIEW_AI_ALLOWED=False,
+        GOOGLE_REVIEW_AI_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_ENABLED=False,
+        GOOGLE_REVIEW_SYNC_PILOT_ENABLED=True,
+        GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID=before["business_id"],
+        GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID=before["location_id"] + 1,
+    )
+
+    response = api("POST", f"/reviews/{before['id']}/regenerate-ai", linked)
+
+    assert (response.status_code, response.json()["code"]) == (403, "GOOGLE_REVIEW_AI_DISABLED")
+    assert ai == []
+
+
 def test_ai_still_drafts_for_manual_reviews(api, linked, add_manual, ai):  # noqa: F811
     response = api("POST", f"/reviews/{add_manual()}/regenerate-ai", linked)
     assert response.status_code == 200 and response.json()["ai_draft"] == "Draft 2" and ai == ["x", "x"]
@@ -65,6 +169,7 @@ def test_ai_still_drafts_for_manual_reviews(api, linked, add_manual, ai):  # noq
 def test_ai_for_google_reviews_is_off_by_default():
     from app.core.config import Settings
     assert Settings.model_fields["GOOGLE_REVIEW_AI_ALLOWED"].default is False
+    assert Settings.model_fields["GOOGLE_REVIEW_AI_PILOT_ENABLED"].default is False
 
 
 def test_only_known_code_calls_the_ai():

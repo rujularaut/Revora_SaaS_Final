@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { PageHeader, StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { LoadState } from "@/components/dashboard/LoadState";
@@ -7,6 +8,7 @@ import { apiClient } from "@/lib/api";
 import { toast } from "sonner";
 import { AdminTable } from "@/pages/admin/AdminTable";
 import { PAYMENT_TONES, TEST_MODE, type AdminOverviewData } from "@/lib/admin";
+import { displayPlanName } from "@/lib/billing";
 
 interface Payment {
   id: number;
@@ -44,6 +46,9 @@ const money = (amount: number, currency: string) => (currency === "INR" ? format
 export default function AdminPayments() {
   const overview = useLoad<AdminOverviewData>("/admin/overview");
   const payments = useLoad<Payment[]>("/admin/payments");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [planFilter, setPlanFilter] = useState("");
 
   const reload = () => {
     payments.reload();
@@ -64,14 +69,14 @@ export default function AdminPayments() {
   const activate = (p: Payment) =>
     send(
       p, "activate",
-      `Accept ${p.invoice_number} and start the ${p.plan_name} plan for ${p.customer}? To give the money back instead, refund it in the Razorpay Dashboard.`,
+        `Accept ${p.invoice_number} and start the ${displayPlanName(p.plan_name)} plan for ${p.customer}? To give the money back instead, refund it in the Razorpay Dashboard.`,
       "Payment accepted. The plan has started.",
     );
 
   const endPlan = (p: Payment) =>
     send(
       p, "end-plan",
-      `End the ${p.plan_name} plan of ${p.customer} now? This cannot be undone and gives no money back. Refunds are made in the Razorpay Dashboard.`,
+      `End the ${displayPlanName(p.plan_name)} plan of ${p.customer} now? This cannot be undone and gives no money back. Refunds are made in the Razorpay Dashboard.`,
       "The plan has ended.",
     );
 
@@ -128,12 +133,63 @@ export default function AdminPayments() {
         }}
       </LoadState>
       <LoadState load={payments} loading="Loading payments...">
-        {(rows) => (
+        {(rows) => {
+          const query = search.trim().toLocaleLowerCase();
+          const filtered = rows.filter((payment) => {
+            const matchesSearch = !query || [
+              payment.invoice_number, payment.customer, payment.business, payment.plan_name,
+              payment.coupon, payment.method, payment.status,
+            ].some((value) => value?.toLocaleLowerCase().includes(query));
+            return matchesSearch &&
+              (!statusFilter || payment.status === statusFilter) &&
+              (!planFilter || displayPlanName(payment.plan_name) === planFilter);
+          });
+          const statuses = [...new Set(rows.map((payment) => payment.status))].sort();
+          const plans = [...new Set(rows.map((payment) => displayPlanName(payment.plan_name)))].sort();
+          const hasFilters = Boolean(search || statusFilter || planFilter);
+          return (
           <>
+            <div className="card-soft p-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1fr)_repeat(2,minmax(10rem,14rem))_auto]">
+              <input
+                type="search"
+                aria-label="Search payments"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search invoice, customer, business..."
+                className="min-w-0 rounded-full border border-input bg-background px-4 py-2 text-sm"
+              />
+              <select
+                aria-label="Payment status filter"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className="min-w-0 rounded-full border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">All statuses</option>
+                {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+              </select>
+              <select
+                aria-label="Payment plan filter"
+                value={planFilter}
+                onChange={(event) => setPlanFilter(event.target.value)}
+                className="min-w-0 rounded-full border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">All plans</option>
+                {plans.map((plan) => <option key={plan} value={plan}>{plan}</option>)}
+              </select>
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={() => { setSearch(""); setStatusFilter(""); setPlanFilter(""); }}
+                  className="rounded-full border border-border px-4 py-2 text-sm font-medium hover:bg-muted"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
             <AdminTable
-              rows={rows}
+              rows={filtered}
               rowKey={(p) => p.id}
-              empty="No checkouts yet."
+              empty={hasFilters ? "No payments match these filters." : "No checkouts yet."}
               columns={[
                 { head: "Invoice", cell: (p) => p.invoice_number, className: "font-mono text-xs" },
                 {
@@ -145,7 +201,7 @@ export default function AdminPayments() {
                     </>
                   ),
                 },
-                { head: "Plan", cell: (p) => `${p.plan_name}, ${p.billing_cycle}` },
+                { head: "Plan", cell: (p) => `${displayPlanName(p.plan_name)}, ${p.billing_cycle}` },
                 {
                   head: "Amount",
                   cell: (p) => (
@@ -191,7 +247,7 @@ export default function AdminPayments() {
               The latest 200 are listed. &ldquo;Unverified&rdquo; is marked as paid without a payment confirmed by Razorpay and is not counted as revenue.
             </p>
           </>
-        )}
+        );}}
       </LoadState>
     </>
   );

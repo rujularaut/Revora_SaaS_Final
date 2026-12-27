@@ -96,7 +96,7 @@ export default function AIReplies() {
     <>
       <PageHeader
         title="AI Voice & Tone Setup"
-        subtitle="How AI should sound when it drafts a reply for you. AI drafts are not available for Google reviews yet."
+        subtitle="How AI should sound when it drafts a reply for you. Google review drafts are limited to the configured pilot and are never published automatically."
       />
 
       <div className="grid lg:grid-cols-3 gap-6">
@@ -168,7 +168,7 @@ export default function AIReplies() {
               <h3 className="font-serif text-xl font-semibold">Approval</h3>
               <p className="text-xs text-muted-foreground mt-1">
                 You decide on every draft. For a single location you can turn on automatic approval of manually added reviews with
-                4 or 5 stars, under <Link to="/app/locations" className="underline">Locations</Link>. Nothing is published to Google yet.
+                4 or 5 stars, under <Link to="/app/google" className="underline">Google Business</Link>. Nothing is published to Google yet.
               </p>
             </div>
 

@@ -11,12 +11,9 @@ import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { messageOf } from "@/hooks/use-load";
 import { apiClient, apiClientRaw } from "@/lib/api";
 import {
-  formatDay, formatMoney, INVOICE_STATES, PLAN_CHANGED_EVENT, planState,
+  customerPlans, displayPlanName, formatDay, formatMoney, INVOICE_STATES, PLAN_CHANGED_EVENT, planState,
   type BillingCycle, type Invoice, type PaymentResult, type Plan, type Subscription,
 } from "@/lib/billing";
-
-/** No longer sold. The server lists it only for customers who have it and can renew it. */
-const GRANDFATHERED = "starter";
 
 export default function Billing() {
   const [searchParams] = useSearchParams();
@@ -33,7 +30,7 @@ export default function Billing() {
         apiClient<Invoice[]>("/billing/invoices"),
         apiClient<Subscription>("/billing/subscription"),
       ]);
-      setData({ plans, invoices, subscription });
+      setData({ plans: customerPlans(plans), invoices, subscription });
       setLoadError(null);
     } catch (err) {
       setLoadError(messageOf(err));
@@ -106,7 +103,7 @@ export default function Billing() {
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
         <Card label="Plan">
-          {current.plan_name}
+          {current.kind === "trial" ? "Free trial" : displayPlanName(current.plan_name)}
           {current.billing_cycle && <span className="ml-2 text-xs font-normal text-muted-foreground">{current.billing_cycle}</span>}
           <div className="mt-2">
             <StatusBadge tone={!current.has_access ? "cancelled" : current.kind === "paid" ? "paid" : "trial"}>{planState(current)}</StatusBadge>
@@ -120,22 +117,26 @@ export default function Billing() {
         </Card>
         <Card
           label="Locations"
-          hint={current.locations_used > current.locations_limit ? "Those beyond your plan are paused. See Locations." : "in use, of those in your plan"}
+          hint={current.locations_used > current.locations_limit ? "Those beyond your plan are paused. See Google Business." : "in use, of those in your plan"}
         >
           {current.locations_used} of {current.locations_limit}
         </Card>
-        <Card label="Reviews this month" hint="added by hand, of those in your plan. Reviews from Google are not counted.">
+        <Card label="Reviews this month" hint="new manual and Google reviews, of those in your plan.">
           {current.reviews_used.toLocaleString("en-IN")} of {current.reviews_limit.toLocaleString("en-IN")}
         </Card>
       </div>
 
       {current.upcoming.map((period) => (
         <p key={period.starts_at} className="text-sm text-muted-foreground mb-2">
-          Already paid: {period.plan_name} from {formatDay(period.starts_at)} to {formatDay(period.ends_at)}.
+          Already paid: {displayPlanName(period.plan_name)} from {formatDay(period.starts_at)} to {formatDay(period.ends_at)}.
         </p>
       ))}
       {current.choices.map((period) => (
-        <UpcomingLocations key={`${period.invoice_id}:${period.location_ids}`} period={period} onSaved={changed} />
+        <UpcomingLocations
+          key={`${period.invoice_id}:${period.location_ids}`}
+          period={{ ...period, plan_name: displayPlanName(period.plan_name) }}
+          onSaved={changed}
+        />
       ))}
       {!current.prices_confirmed && (
         <p className="rounded-lg bg-warning/15 p-4 text-sm mb-4">The prices and limits below are provisional and may still change.</p>
@@ -162,15 +163,17 @@ export default function Billing() {
         </div>
       </div>
 
+      {plans.length === 0 ? (
+        <p role="alert" className="card-soft p-6 mb-12 text-sm text-muted-foreground">
+          No Growth or Pro plans are currently available. Please contact support.
+        </p>
+      ) : (
       <div className={`grid gap-6 mb-12 ${plans.length > 2 ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
         {plans.map((p) => {
           const running = current.kind === "paid" && current.has_access && p.slug === current.plan_slug;
           return (
             <div key={p.id} className="flex flex-col rounded-3xl border bg-card p-7">
               <h3 className="font-serif text-2xl font-semibold">{p.name}</h3>
-              {p.slug === GRANDFATHERED && (
-                <p className="mt-1 text-xs text-muted-foreground">No longer sold to new customers. You can keep renewing it.</p>
-              )}
               <div className="mt-5 flex items-baseline gap-1">
                 <span className="font-serif text-4xl font-bold">{formatMoney(cycle === "annual" ? p.price_inr_annual : p.price_inr)}</span>
                 <span className="text-xs text-muted-foreground">
@@ -193,12 +196,13 @@ export default function Billing() {
                 disabled={!!waiting || current.on_hold}
                 className="mt-8 w-full rounded-full py-3 text-xs font-semibold bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
-                {running ? `Extend ${p.name}` : p.slug === GRANDFATHERED ? `Renew ${p.name}` : `Select ${p.name}`}
+                {running ? `Extend ${p.name}` : `Select ${p.name}`}
               </button>
             </div>
           );
         })}
       </div>
+      )}
 
       <AvailableOffers />
 
@@ -220,7 +224,7 @@ export default function Billing() {
                 {invoices.map((i) => (
                   <tr key={i.id}>
                     <td className="py-3 pr-4 font-mono">{i.invoice_number}</td>
-                    <td className="py-3 pr-4">{i.plan_name}, {i.billing_cycle}</td>
+                    <td className="py-3 pr-4">{displayPlanName(i.plan_name)}, {i.billing_cycle}</td>
                     <td className="py-3 pr-4 whitespace-nowrap">{formatDay(i.paid_at ?? i.created_at)}</td>
                     <td className="py-3 pr-4">
                       <div className="font-semibold">{formatMoney(i.amount, i.currency)}</div>

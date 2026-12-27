@@ -8,10 +8,7 @@ export type ActionStatus = "WAITING" | "APPROVED" | "EDITING" | "EDITED" | "SKIP
 /** Where the reply is, as calculated by the server. See lib/reply-stage.ts for the wording. */
 export type ReplyStage = ActionStatus | "UNCONFIRMED" | "REPLIED_ON_GOOGLE" | "PUBLISHED" | "REJECTED" | "FAILED";
 
-/**
- * Google Business Profile is not integrated yet, so the backend only ever writes
- * NOT_CONNECTED. "POSTED" is reserved for when that API actually exists.
- */
+/** Review retrieval is supported; publishing replies to Google remains disabled. */
 export type GooglePostingStatus = "NOT_CONNECTED" | "NOT_AVAILABLE" | "PENDING" | "POSTED" | "FAILED";
 
 /** The action the user chose over WhatsApp (null when handled in the dashboard). */
@@ -61,7 +58,7 @@ export interface GoogleStatus {
   connected_at?: string | null;
   last_verified_at?: string | null;
   refresh_token_expires_at?: string | null;
-  /** False: the server refuses to copy reviews from Google. */
+  /** True only when the server allows synchronization for this account. */
   review_sync_available?: boolean;
   links: GoogleLink[];
 }
@@ -71,10 +68,27 @@ export interface GoogleLink {
   location_name: string;
   google_location: string;
   google_title: string;
+  in_plan?: boolean;
+  review_sync_available?: boolean;
   /** The latest synchronization of its reviews. */
-  reviews_sync_state?: "never" | "running" | "succeeded" | "failed";
+  reviews_sync_state?: "never" | "running" | "succeeded" | "partial" | "failed";
   /** When one last succeeded, also if a later one failed. */
   reviews_synced_at?: string | null;
+  reviews_sync_error?: string | null;
+}
+
+export interface GoogleReviewSyncResult {
+  location_id: number;
+  started_at: string;
+  finished_at: string;
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  skipped_reason?: "REVIEW_LIMIT_REACHED" | null;
+  not_returned: number;
+  not_imported: number;
 }
 
 export interface GoogleAccount {
@@ -143,6 +157,7 @@ export interface ReviewResponse {
   location_id: number;
   location_name?: string | null;
   business_id: number;
+  ai_suggestions_available?: boolean;
 
   // WhatsApp YES / EDIT / SKIP approval flow.
   whatsapp_action?: WhatsAppAction | null;

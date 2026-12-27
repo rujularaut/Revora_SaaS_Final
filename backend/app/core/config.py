@@ -96,11 +96,18 @@ class Settings(BaseSettings):
     # Totals, ratings and trends calculated from Google reviews: see app/core/review_metrics.py.
     # Keep this false until Google has confirmed in writing that they are allowed.
     GOOGLE_REVIEW_AGGREGATION_ALLOWED: bool = False
-    # Sending Google reviews to an AI provider to draft replies. Same condition.
+    # Global Google-review AI. The approved local pilot uses a separate exact allowlist.
     GOOGLE_REVIEW_AI_ALLOWED: bool = False
-    # Copying reviews from Google. Off, and refused in production: the monthly allowance of a plan
-    # cannot be applied to them yet, because counting them needs Google's answer as well.
+    GOOGLE_REVIEW_AI_PILOT_ENABLED: bool = False
+    # Global copying remains off and is refused in production; the separate pilot is allowlisted.
     GOOGLE_REVIEW_SYNC_ENABLED: bool = False
+    # A narrowly allowlisted test pilot. This is separate from the global gate and is only
+    # available in an explicitly configured development or test environment.
+    GOOGLE_REVIEW_SYNC_PILOT_ENABLED: bool = False
+    GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID: Optional[int] = None
+    GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID: Optional[int] = None
+    # Zero disables polling. Enabled polling has a conservative minimum interval.
+    GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS: int = 0
 
     # The published legal documents. Signup is closed outside development until both are set.
     TERMS_URL: Optional[str] = None
@@ -269,6 +276,31 @@ class Settings(BaseSettings):
             return None
         return {"terms_url": terms, "privacy_url": privacy}
 
+    def google_review_sync_enabled_for(self, business_id: int, location_id: Optional[int] = None) -> bool:
+        if self.GOOGLE_REVIEW_SYNC_ENABLED:
+            return True
+        return (
+            self.GOOGLE_REVIEW_SYNC_PILOT_ENABLED
+            and self.is_local
+            and self.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID == business_id
+            and (
+                location_id is None
+                or self.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID == location_id
+            )
+        )
+
+    def google_review_ai_enabled_for(self, business_id: int, location_id: int) -> bool:
+        if self.GOOGLE_REVIEW_AI_ALLOWED:
+            return True
+        return (
+            self.GOOGLE_REVIEW_AI_PILOT_ENABLED
+            and not self.GOOGLE_REVIEW_SYNC_ENABLED
+            and self.GOOGLE_REVIEW_SYNC_PILOT_ENABLED
+            and self.is_local
+            and self.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID == business_id
+            and self.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID == location_id
+        )
+
     @property
     def signup_open(self) -> bool:
         return self.is_local or self.legal_documents is not None
@@ -285,6 +317,54 @@ class Settings(BaseSettings):
     def refuse_bypass_outside_development(self):
         if self.DEV_OTP_BYPASS and not self.is_explicit_development:
             raise ValueError("DEV_OTP_BYPASS is only allowed when ENVIRONMENT is explicitly set to development")
+        return self
+
+    @model_validator(mode="after")
+    def validate_google_review_pilot(self):
+        if self.GOOGLE_REVIEW_SYNC_PILOT_ENABLED:
+            if self.GOOGLE_REVIEW_SYNC_ENABLED:
+                raise ValueError("The Google review pilot must not be combined with the global sync flag")
+            if not self.is_local:
+                raise ValueError(
+                    "GOOGLE_REVIEW_SYNC_PILOT_ENABLED requires ENVIRONMENT to be explicitly set to development or test"
+                )
+            if (
+                not self.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID
+                or self.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID < 1
+                or not self.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID
+                or self.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID < 1
+            ):
+                raise ValueError(
+                    "The Google review pilot requires GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID and "
+                    "GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID"
+                )
+        if self.GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS:
+            if self.GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS < 900:
+                raise ValueError("GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS must be at least 900, or 0 to disable")
+            if not self.GOOGLE_REVIEW_SYNC_PILOT_ENABLED:
+                raise ValueError("Google review polling requires GOOGLE_REVIEW_SYNC_PILOT_ENABLED")
+        return self
+
+    @model_validator(mode="after")
+    def validate_google_review_ai_pilot(self):
+        if self.GOOGLE_REVIEW_AI_PILOT_ENABLED:
+            if self.GOOGLE_REVIEW_AI_ALLOWED:
+                raise ValueError("The Google review AI pilot must not be combined with the global AI flag")
+            if self.GOOGLE_REVIEW_SYNC_ENABLED or not self.GOOGLE_REVIEW_SYNC_PILOT_ENABLED:
+                raise ValueError(
+                    "The Google review AI pilot requires the global sync flag off and the scoped sync pilot enabled"
+                )
+            if not self.is_local:
+                raise ValueError(
+                    "GOOGLE_REVIEW_AI_PILOT_ENABLED requires ENVIRONMENT to be explicitly set to development or test"
+                )
+            if (
+                not self.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID
+                or not self.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID
+            ):
+                raise ValueError(
+                    "The Google review AI pilot requires the exact business and location IDs from the scoped sync pilot"
+                )
         return self
 
     @model_validator(mode="after")

@@ -69,8 +69,13 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
         method: "PUT",
         data: action === "SKIP" ? { action } : { action, reply_text: text },
       });
-      if (action === "SKIP") toast.info("Review skipped.");
-      else toast.success("Reply approved and saved in TickReply.", { description: review.from_google ? NOT_PUBLISHED : undefined });
+      if (action === "SKIP") {
+        toast.info(review.from_google && review.ai_draft ? "AI draft rejected." : "Review skipped.");
+      } else {
+        toast.success("Reply approved and saved in TickReply.", {
+          description: review.from_google ? NOT_PUBLISHED : undefined,
+        });
+      }
       onChanged();
       onClose();
     });
@@ -170,8 +175,7 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
                 <label htmlFor="reply" className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
                   <Bot className="size-4 text-primary" /> {replyLabel(review)}
                 </label>
-                {/* The server refuses it too, until Google has answered. */}
-                {review.from_google ? (
+                {review.from_google && !review.ai_suggestions_available ? (
                   <span className="text-xs text-muted-foreground">AI suggestions are not available for Google reviews</span>
                 ) : (
                   <button
@@ -180,7 +184,13 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
                     className="text-xs text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
                   >
                     <Sparkles className={`size-3 ${busy === "draft" ? "animate-spin" : ""}`} />
-                    {busy === "draft" ? "Writing..." : noDraft ? "Try again with AI" : "Suggest a reply with AI"}
+                    {busy === "draft"
+                      ? "Writing..."
+                      : noDraft
+                        ? "Try again with AI"
+                        : review.from_google
+                          ? review.ai_draft ? "Regenerate AI draft" : "Generate AI draft"
+                          : review.ai_draft ? "Regenerate AI draft" : "Suggest a reply with AI"}
                   </button>
                 )}
               </div>
@@ -210,7 +220,7 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
                 disabled={busy !== null}
                 className="px-4 py-2 rounded-full border border-border text-xs font-medium hover:bg-muted transition text-muted-foreground flex items-center gap-1 disabled:opacity-50"
               >
-                <SkipForward className="size-3" /> Skip
+                <SkipForward className="size-3" /> {review.from_google && review.ai_draft ? "Reject draft" : "Skip"}
               </button>
               <button
                 onClick={() => decide("APPROVE")}

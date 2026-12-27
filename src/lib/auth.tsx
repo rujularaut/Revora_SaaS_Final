@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, useEffect, useRef, ReactNode } from "react";
 import { apiClient, ApiRequestError, markSession, SESSION_EXPIRED_EVENT } from "@/lib/api";
 import { toast } from "sonner";
 import type { SessionResponse, UserProfileResponse, UserRole } from "@/lib/contracts";
@@ -95,11 +95,13 @@ const toProfile = (user: UserProfileResponse): UserProfile => ({
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [status, setStatus] = useState<AuthCtx["status"]>(() => (localStorage.getItem(SESSION_MARK) ? "checking" : "ready"));
+  const sessionGeneration = useRef(0);
 
   const role = user?.role || null;
   const name = user?.name || "";
 
   const forgetSession = useCallback(() => {
+    sessionGeneration.current += 1;
     markSession(false);
     setUser(null);
     setStatus("ready");
@@ -107,13 +109,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** Ask the server whose session this browser has. */
   const restore = useCallback(async () => {
+    const generation = sessionGeneration.current;
     setStatus((current) => (current === "unreachable" ? "checking" : current));
     try {
       const profile = toProfile(await apiClient<UserProfileResponse>("/auth/me"));
+      if (generation !== sessionGeneration.current) return;
       markSession(true);
       setUser(profile);
       setStatus("ready");
     } catch (err) {
+      if (generation !== sessionGeneration.current) return;
       if (err instanceof ApiRequestError && err.status === 401) {
         mark(false);
         forgetSession();
@@ -154,6 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [forgetSession, restore]);
 
   const signedIn = (response: SessionResponse) => {
+    sessionGeneration.current += 1;
     markSession(true);
     mark(true);
     setUser(toProfile(response.user));
@@ -161,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const sessionReplaced = () => {
+    sessionGeneration.current += 1;
     markSession(true);
     mark(true);
   };

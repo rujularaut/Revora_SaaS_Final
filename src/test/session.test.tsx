@@ -101,6 +101,24 @@ describe("session", () => {
     expect(localStorage.getItem(MARK)).toBeNull();
   });
 
+  it("keeps a successful login when an expired session check finishes late", async () => {
+    localStorage.setItem(MARK, "1");
+    let finishRestore!: (response: Response) => void;
+    serve({
+      "/auth/me": () => new Promise<Response>((resolve) => { finishRestore = resolve; }),
+      "/auth/login": () => answer(200, { user: PERSON }),
+    });
+    show();
+    await waitFor(() => expect(finishRestore).toBeTypeOf("function"));
+
+    fireEvent.click(screen.getByText("login"));
+    expect(await screen.findByText("user:a@example.com")).toBeInTheDocument();
+    await act(async () => { finishRestore(answer(401)); });
+
+    expect(screen.getByText("user:a@example.com")).toBeInTheDocument();
+    expect(localStorage.getItem(MARK)).toBeTruthy();
+  });
+
   it("signs out when the server rejects the session", async () => {
     await signedIn({ "/locations": () => answer(401, { detail: "Your session has ended." }) });
     await act(async () => { await apiClient("/locations").catch(() => undefined); });

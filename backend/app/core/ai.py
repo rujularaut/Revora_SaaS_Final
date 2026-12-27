@@ -62,9 +62,10 @@ async def generate_ai_reply(
     custom_instructions: Optional[str] = None,
     language_preference: Optional[str] = None,
     template_fallback: bool = True,
+    allow_provider_fallback: bool = True,
 ) -> Dict[str, Any]:
     """
-    Gemini-first reply generation, with OpenAI as the second choice if it is configured.
+    Gemini-first reply generation, with OpenAI as the second choice if it is configured and allowed.
 
     `status` says what the text is: "generated" by an AI, or "fallback" for a fixed template. With
     `template_fallback=False`, as for reviews, there is no template: "failed" and an empty reply.
@@ -89,10 +90,10 @@ async def generate_ai_reply(
             "usage": result.usage,
         }
     except Exception as err:
-        logger.warning("Gemini reply generation failed (%s). Trying configured fallback.", type(err).__name__)
+        logger.warning("Gemini reply generation failed (%s).", type(err).__name__)
 
     # 2. OpenAI API
-    if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
+    if allow_provider_fallback and settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
         try:
             logger.info("OPENAI_API_KEY detected. Executing live OpenAI completion request.")
             language = (language_preference or "Auto-detect").strip()

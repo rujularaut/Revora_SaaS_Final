@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PageHeader } from "@/components/dashboard/StatCard";
+import { ConfirmActionDialog } from "@/components/dashboard/ConfirmActionDialog";
 import { useAuth } from "@/lib/auth";
 import { apiClient } from "@/lib/api";
 import { COUNTRIES, getCountryByName } from "@/lib/countries";
@@ -51,6 +52,7 @@ export default function Settings() {
 
   // Danger zone
   const [deactivating, setDeactivating] = useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
 
   const handleCountryChange = (countryName: string) => {
     const config = getCountryByName(countryName);
@@ -198,14 +200,11 @@ export default function Settings() {
   };
 
   const handleDeactivateAccount = async () => {
-    if (!confirm("Are you sure you want to deactivate your account? You will be logged out immediately.")) {
-      return;
-    }
-
     setDeactivating(true);
     try {
       await apiClient("/auth/account", { method: "DELETE" });
       toast.success("Account deactivated.");
+      setConfirmDeactivate(false);
       forgetSession();
     } catch (err) {
       toast.error(messageOf(err));
@@ -506,7 +505,7 @@ export default function Settings() {
 
               <button
                 type="button"
-                onClick={handleDeactivateAccount}
+                onClick={() => setConfirmDeactivate(true)}
                 disabled={deactivating}
                 className="rounded-full bg-destructive text-destructive-foreground px-6 py-2.5 text-xs font-semibold hover:opacity-90 transition inline-flex items-center gap-2 disabled:opacity-50 shadow-sm"
               >
@@ -517,6 +516,16 @@ export default function Settings() {
           )}
         </div>
       </div>
+      <ConfirmActionDialog
+        open={confirmDeactivate}
+        onOpenChange={setConfirmDeactivate}
+        title="Deactivate your account?"
+        description="You will be signed out everywhere and your Google connection will be removed. Your business data is not deleted, and paid time is not refunded automatically. You cannot undo this yourself."
+        confirmLabel="Deactivate account"
+        pendingLabel="Deactivating..."
+        pending={deactivating}
+        onConfirm={handleDeactivateAccount}
+      />
     </>
   );
 }

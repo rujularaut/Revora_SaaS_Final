@@ -14,6 +14,17 @@ export interface Plan {
   features: string[];
 }
 
+export const CUSTOMER_PLAN_SLUGS = ["growth", "scale"] as const;
+
+export const isCustomerPlan = (plan: Pick<Plan, "slug">) =>
+  CUSTOMER_PLAN_SLUGS.includes(plan.slug as (typeof CUSTOMER_PLAN_SLUGS)[number]);
+
+export const customerPlans = (plans: Plan[]) => plans.filter(isCustomerPlan);
+
+/** Keeps historical records readable without presenting a retired plan as an offer. */
+export const displayPlanName = (name: string) =>
+  name.trim().toLowerCase() === "starter" ? "Legacy plan" : name;
+
 export interface Subscription {
   /** "unverified": activated by an old version without a payment. */
   kind: "trial" | "paid" | "unverified";
@@ -30,7 +41,7 @@ export interface Subscription {
   locations_limit: number;
   locations_used: number;
   reviews_limit: number;
-  /** Added by hand. Reviews from Google are not counted. */
+  /** Manual reviews and newly imported Google reviews used this month. */
   reviews_used: number;
   prices_confirmed: boolean;
 }

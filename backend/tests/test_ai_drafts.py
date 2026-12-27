@@ -1,4 +1,5 @@
 """The reply that AI drafts for a review that was added by hand. No request leaves this computer."""
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -52,6 +53,27 @@ def test_a_failure_is_no_draft_and_can_be_repeated(api, owner, add, again, gemin
     written = again(saved).json()
     assert (written["id"], written["ai_status"]) == (saved["id"], "generated") and written["ai_draft"].startswith("AI draft")
     assert api("GET", f"/reviews/{saved['id']}", owner).json() == written
+
+
+def test_google_review_draft_does_not_fall_back_to_openai(gemini, monkeypatch):
+    from app.core import ai
+    from app.core.config import settings
+
+    gemini.fail = True
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test")
+    openai_calls = []
+    monkeypatch.setattr(ai.urllib.request, "urlopen", lambda *args, **kwargs: openai_calls.append(args))
+
+    result = asyncio.run(ai.generate_ai_reply(
+        review_text="A generic test review",
+        rating=3,
+        customer_name="",
+        template_fallback=False,
+        allow_provider_fallback=False,
+    ))
+
+    assert result["status"] == "failed"
+    assert openai_calls == []
 
 
 def test_a_failed_attempt_keeps_the_draft_before(api, owner, add, again, gemini):  # noqa: F811

@@ -260,7 +260,7 @@ async def status(db: AsyncSession, business_id: int) -> Dict[str, Any]:
         "configured": not google.missing_configuration(),
         "status": "not_connected",
         "testing_mode": settings.GOOGLE_OAUTH_TESTING_MODE,
-        "review_sync_available": settings.GOOGLE_REVIEW_SYNC_ENABLED,
+        "review_sync_available": settings.google_review_sync_enabled_for(business_id),
     }
     connection = await get_connection(db, business_id)
     if connection is None:
@@ -300,8 +300,10 @@ async def status(db: AsyncSession, business_id: int) -> Dict[str, Any]:
                 "location_name": name,
                 "google_location": link.google_location_name,
                 "google_title": link.title,
+                "review_sync_available": settings.google_review_sync_enabled_for(business_id, link.location_id),
                 "reviews_sync_state": link.reviews_sync_state,
                 "reviews_synced_at": link.reviews_synced_at,
+                "reviews_sync_error": link.reviews_sync_error,
             }
             for link, name in links
         ],

@@ -9,7 +9,7 @@ import { REPLY_STAGES } from "@/lib/reply-stage";
 import AIReplies from "@/pages/user/AIReplies";
 import Alerts from "@/pages/user/Alerts";
 import Billing from "@/pages/user/Billing";
-import Locations from "@/pages/user/Locations";
+import BusinessLocations from "@/components/locations/BusinessLocations";
 import Overview from "@/pages/user/Overview";
 import Reviews from "@/pages/user/Reviews";
 import Settings from "@/pages/user/Settings";
@@ -42,7 +42,7 @@ const review = (id: number, changes: Partial<ReviewResponse> = {}): ReviewRespon
   location_name: "Main", business_id: 1, action_status: "WAITING", reply_stage: "WAITING", from_google: false, ...changes,
 });
 const googleReview = (id: number, changes: Partial<ReviewResponse> = {}) =>
-  review(id, { from_google: true, sentiment: null, ai_draft: "", ...changes });
+  review(id, { from_google: true, sentiment: null, ai_draft: "", ai_suggestions_available: false, ...changes });
 const many = (n: number, make = review) => Array.from({ length: n }, (_, i) => make(i + 1));
 /** One page of the inbox. As the server does, it has no total if a Google review is among them. */
 const inbox = (items: ReviewResponse[], total = items.length, page = 1) => ({
@@ -53,12 +53,23 @@ let requests: { method: string; path: string; body: unknown }[];
 
 /** Answers by the start of the path; the longest match wins. Unknown paths fail, as they should. */
 const serve = (routes: Record<string, unknown>) => {
+  const allRoutes = {
+    "/google/status": {
+      configured: true,
+      status: "not_connected",
+      verified: false,
+      testing_mode: false,
+      review_sync_available: false,
+      links: [],
+    },
+    ...routes,
+  };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const path = url.split("/api/v1")[1];
     requests.push({ method: init.method ?? "GET", path, body: init.body ? JSON.parse(String(init.body)) : undefined });
-    const key = Object.keys(routes).filter((r) => `${init.method ?? "GET"} ${path}`.startsWith(r.includes(" ") ? r : `GET ${r}`))
+    const key = Object.keys(allRoutes).filter((r) => `${init.method ?? "GET"} ${path}`.startsWith(r.includes(" ") ? r : `GET ${r}`))
       .sort((a, b) => b.length - a.length)[0];
-    const answer = key ? routes[key] : { error: 404 };
+    const answer = key ? allRoutes[key] : { error: 404 };
     const failed = typeof answer === "object" && answer !== null && "error" in answer;
     return new Response(JSON.stringify(failed ? { detail: "Server says no" } : answer), {
       status: failed ? (answer as { error: number }).error : 200,
@@ -103,6 +114,67 @@ describe("Where a reply is", () => {
 });
 
 describe("Reviews", () => {
+  it("syncs selected eligible Google locations and reloads the review list", async () => {
+    serve({
+      "/reviews": inbox([]),
+      "/locations": [],
+      "/google/status": {
+        configured: true,
+        status: "connected",
+        verified: true,
+        testing_mode: false,
+        review_sync_available: true,
+        links: [{
+          location_id: 7,
+          location_name: "Main",
+          google_location: "locations/1",
+          google_title: "Main profile",
+          in_plan: true,
+          review_sync_available: true,
+          reviews_sync_state: "never",
+          reviews_synced_at: null,
+        }, {
+          location_id: 8,
+          location_name: "Paused",
+          google_location: "locations/2",
+          google_title: "Paused profile",
+          in_plan: false,
+          review_sync_available: false,
+          reviews_sync_state: "never",
+          reviews_synced_at: null,
+        }],
+      },
+      "POST /google/links/7/sync-reviews": {
+        location_id: 7,
+        started_at: "2026-12-22T00:00:00Z",
+        finished_at: "2026-12-22T00:00:01Z",
+        total: 3,
+        created: 2,
+        updated: 1,
+        unchanged: 0,
+        skipped: 0,
+        skipped_reason: null,
+        not_returned: 0,
+        not_imported: 0,
+      },
+    });
+    show(<Reviews />);
+
+    expect(await screen.findByRole("checkbox", { name: "Sync Google reviews for Main" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Sync Google reviews for Paused" })).toBeDisabled();
+    expect(screen.getByText("This location is paused by your plan and cannot be synced.")).toBeInTheDocument();
+    const initialReads = requests.filter((request) => request.path.startsWith("/reviews?")).length;
+    fireEvent.click(await screen.findByRole("button", { name: "Sync Google reviews" }));
+    expect(await screen.findByText("2 imported · 1 updated · 0 skipped")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(requests.filter((request) => request.path.startsWith("/reviews?")).length).toBeGreaterThan(initialReads);
+    });
+    expect(requests).toContainEqual(expect.objectContaining({
+      method: "POST",
+      path: "/google/links/7/sync-reviews",
+    }));
+  });
+
   it("approves without claiming a publication", async () => {
     serve({ "/reviews": inbox([googleReview(1, { ai_draft: "Draft" })]), "PUT /reviews/1/action": review(1), "/locations": [] });
     show(<Reviews />);
@@ -200,6 +272,66 @@ describe("Reviews", () => {
     expect(within(dialog).queryByRole("button", { name: /Suggest a reply/ })).toBeNull();
   });
 
+  it("generates, edits, and approves a pilot Google draft without publishing it", async () => {
+    const pilotReview = googleReview(1, { ai_suggestions_available: true });
+    const generated = googleReview(1, {
+      ai_suggestions_available: true,
+      ai_draft: "Thank you for your feedback.",
+      ai_status: "generated",
+      ai_engine: "gemini",
+      ai_model: "gemini-test",
+    });
+    serve({
+      "/reviews": inbox([pilotReview]),
+      "POST /reviews/1/regenerate-ai": generated,
+      "PUT /reviews/1/action": generated,
+      "/locations": [],
+    });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Generate AI draft" }));
+    const editor = await within(dialog).findByPlaceholderText("Write a reply...");
+    await waitFor(() => expect(editor).toHaveValue("Thank you for your feedback."));
+    expect(within(dialog).getByRole("button", { name: "Regenerate AI draft" })).toBeInTheDocument();
+
+    fireEvent.change(editor, { target: { value: "Edited by the owner." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve reply" }));
+    await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({
+      method: "PUT",
+      path: "/reviews/1/action",
+      body: { action: "EDIT", reply_text: "Edited by the owner." },
+    })));
+    expect(requests.some((request) => request.path.includes("/publish"))).toBe(false);
+    const [message, { description }] = toast.success.mock.calls[1];
+    expect(message).toBe("Reply approved and saved in TickReply.");
+    expect(description).toMatch(/not available yet/);
+  });
+
+  it("lets the owner reject a pilot Google draft in the dashboard", async () => {
+    const pilotReview = googleReview(1, {
+      ai_suggestions_available: true,
+      ai_draft: "A generated response.",
+      ai_status: "generated",
+      ai_engine: "gemini",
+    });
+    serve({
+      "/reviews": inbox([pilotReview]),
+      "PUT /reviews/1/action": pilotReview,
+      "/locations": [],
+    });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject draft" }));
+    await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({
+      method: "PUT",
+      path: "/reviews/1/action",
+      body: { action: "SKIP" },
+    })));
+    expect(toast.info).toHaveBeenCalledWith("AI draft rejected.");
+  });
+
   it("does not count Google reviews when paging", async () => {
     serve({ "/reviews": inbox(many(8, googleReview), 20), "/reviews?page=2": inbox(many(8, googleReview), 20, 2), "/reviews?page=3": inbox(many(4, googleReview), 20, 3), "/locations": [] });
     show(<Reviews />);
@@ -237,6 +369,14 @@ describe("Reviews", () => {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
     await waitFor(() => expect(requests.map((r) => r.path)).toContain("/reviews?location_id=4&rating=2&source=manual&page_size=8"));
+  });
+
+  it("resets all active inbox filters from a non-empty result", async () => {
+    serve({ "/reviews": inbox([review(1)]), "/locations": [] });
+    show(<Reviews />, "/?stage=SKIPPED&location_id=4&rating=2&source=manual&sentiment=Negative");
+    await rows();
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/));
   });
 
   it("goes back to the first page if this one no longer exists", async () => {
@@ -603,6 +743,44 @@ describe("Admin", () => {
     expect(screen.getByText("INV-2").closest("tr")).toHaveTextContent("Unverified");
   });
 
+  it("searches and filters the merged admin directory views", async () => {
+    const user = { id: "7", name: "Pat", email: "pat@example.com", role: "user", business_name: "Cafe", locations_count: 1, plan: "Growth", payment_status: "Paid", connected: false, country: "India" };
+    serve({
+      "/admin/users": [{ ...user, status: "Active" }, { ...user, id: "8", name: "Ria", status: "Suspended" }],
+      "/admin/businesses": [{ id: 1, name: "Cafe", user: "Pat", category: "Restaurant", city: "Pune", locations_count: 1, rating: 4, total_reviews: 5, pending_replies: 1, negative_reviews: 0 }],
+      "/admin/locations": [{ id: 1, business_name: "Cafe", location_name: "Main", city: "Pune", status: "Connected", total_reviews: 5, replies_posted: 4, pending_replies: 1, negative_reviews: 0, auto_replies: null }],
+    });
+    show(<AdminUsers />);
+    expect(await screen.findByText("Pat")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Status filter"), { target: { value: "Active" } });
+    expect(screen.getByText("Pat")).toBeInTheDocument();
+    expect(screen.queryByText("Ria")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "businesses" }));
+    expect(await screen.findByText("Cafe")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search businesses"), { target: { value: "no match" } });
+    expect(await screen.findByText("No businesses match these filters.")).toBeInTheDocument();
+  });
+
+  it("searches and filters the latest admin payments", async () => {
+    const payment = { id: 1, invoice_number: "INV-1", customer: "A", business: "Cafe", plan_name: "Growth", billing_cycle: "monthly", currency: "INR", amount: 10, coupon: null, method: "upi", created_at: "2026-01-02", paid_at: null, amount_refunded: 0, credit: 0, can_end: false, dispute_id: null, message: null };
+    serve({
+      "/admin/overview": adminOverview,
+      "/admin/payments": [
+        { ...payment, status: "Paid" },
+        { ...payment, id: 2, invoice_number: "INV-2", customer: "B", plan_name: "Starter", status: "Failed" },
+      ],
+    });
+    show(<AdminPayments />);
+    await screen.findByText("INV-1");
+    fireEvent.change(screen.getByLabelText("Payment status filter"), { target: { value: "Failed" } });
+    fireEvent.change(screen.getByLabelText("Payment plan filter"), { target: { value: "Legacy plan" } });
+    expect(screen.getByText("INV-2")).toBeInTheDocument();
+    expect(screen.queryByText("INV-1")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search payments"), { target: { value: "missing" } });
+    expect(await screen.findByText("No payments match these filters.")).toBeInTheDocument();
+  });
+
   it("shows no names or texts of customers' reviews", async () => {
     serve({ "/admin/reviews": [{ id: 1, location: "Main", source: "Google", rating: 2, replyStage: "WAITING", date: "4 Mar 2021" }] });
     show(<AdminReviewsMonitor />);
@@ -644,7 +822,7 @@ describe("Admin", () => {
 });
 
 describe("Other pages", () => {
-  it.each([["overview", <Overview key="1" />], ["locations", <Locations key="2" />], ["support", <Support key="3" />], ["billing", <Billing key="4" />]])(
+  it.each([["overview", <Overview key="1" />], ["locations", <BusinessLocations key="2" />], ["support", <Support key="3" />], ["billing", <Billing key="4" />]])(
     "%s shows an error as an error", async (_, page) => {
       serve({ "/": FAIL });
       show(page);

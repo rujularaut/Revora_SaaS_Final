@@ -41,6 +41,7 @@ os.environ.update({
     "GOOGLE_TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
     "GOOGLE_REDIRECT_URI": "", "GOOGLE_OAUTH_TESTING_MODE": "true",
     "GOOGLE_REVIEW_AGGREGATION_ALLOWED": "false", "GOOGLE_REVIEW_AI_ALLOWED": "false",
+    "GOOGLE_REVIEW_AI_PILOT_ENABLED": "false",
     # On only here, against a simulated Google.
     "GOOGLE_REVIEW_SYNC_ENABLED": "true", "PRICES_CONFIRMED": "false",
     "TWILIO_WEBHOOK_VALIDATE": "true", "TWILIO_WEBHOOK_URL": "", "TERMS_URL": "", "PRIVACY_URL": "",

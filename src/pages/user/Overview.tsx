@@ -147,8 +147,8 @@ export default function Overview() {
             <div onClick={() => navigate("/app/whatsapp")} className="cursor-pointer transition hover:opacity-90">
               <StatCard label="WhatsApp Alerts" value={formatMetric(data?.whatsapp_pending)} hint="waiting for your answer" icon={MessageSquare} />
             </div>
-            <div onClick={() => navigate("/app/locations")} className="cursor-pointer transition hover:opacity-90">
-              <StatCard label="Locations" value={`${connectedLocs} / ${totalLocs}`} hint="manage outlets" icon={MapPin} />
+            <div onClick={() => navigate("/app/google")} className="cursor-pointer transition hover:opacity-90">
+              <StatCard label="Locations" value={`${connectedLocs} / ${totalLocs}`} hint="manage outlets under Google Business" icon={MapPin} />
             </div>
           </div>
 

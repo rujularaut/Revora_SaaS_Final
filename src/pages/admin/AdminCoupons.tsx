@@ -2,10 +2,12 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, Plus, Tag, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { LoadState } from "@/components/dashboard/LoadState";
-import { EmptyState, PageHeader, StatCard } from "@/components/dashboard/StatCard";
+import { ConfirmActionDialog } from "@/components/dashboard/ConfirmActionDialog";
+import { EmptyState, PageHeader } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { messageOf, useLoad } from "@/hooks/use-load";
 import { apiClient } from "@/lib/api";
+import { isCustomerPlan } from "@/lib/billing";
 
 interface Coupon {
   id: string;
@@ -28,39 +30,50 @@ const STATUS = {
 
 const input = "w-full mt-1.5 px-3.5 py-2.5 rounded-xl bg-secondary/50 border border-border text-sm";
 
-export function AdminCoupons() {
+export function AdminCoupons({ compact = false }: { compact?: boolean } = {}) {
   const load = useLoad<Coupon[]>("/admin/coupons");
   const [creating, setCreating] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Coupon | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  async function remove(coupon: Coupon) {
-    if (!confirm(`Delete the coupon ${coupon.code}? If it was ever used in a checkout, it is switched off instead.`)) return;
+  async function remove() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      const { status } = await apiClient<{ status: "off" | "deleted" }>(`/admin/coupons/${coupon.id}`, { method: "DELETE" });
-      toast.success(`Coupon ${coupon.code} ${status === "off" ? "switched off" : "deleted"}.`);
+      const { status } = await apiClient<{ status: "off" | "deleted" }>(`/admin/coupons/${deleteTarget.id}`, { method: "DELETE" });
+      toast.success(`Coupon ${deleteTarget.code} ${status === "off" ? "switched off" : "deleted"}.`);
+      setDeleteTarget(null);
       load.reload();
     } catch (err) {
       toast.error(messageOf(err));
+    } finally {
+      setDeleting(false);
     }
   }
 
   return (
     <>
-      <PageHeader
-        title="Offers & Coupons"
-        subtitle="Discount codes for the checkout. Every rule shown here is applied when a customer pays."
-        actions={
+      {!compact && (
+        <PageHeader
+          title="Offers & Coupons"
+          subtitle="Discount codes for the checkout. Every rule shown here is applied when a customer pays."
+          actions={
+            <button onClick={() => setCreating(true)} className="rounded-full bg-primary text-primary-foreground px-4 py-2 text-sm font-medium inline-flex items-center gap-2">
+              <Plus className="size-3.5" /> New coupon
+            </button>
+          }
+        />
+      )}
+      {compact && (
+        <div className="flex justify-end mb-4">
           <button onClick={() => setCreating(true)} className="rounded-full bg-primary text-primary-foreground px-4 py-2 text-sm font-medium inline-flex items-center gap-2">
             <Plus className="size-3.5" /> New coupon
           </button>
-        }
-      />
+        </div>
+      )}
       <LoadState load={load} loading="Loading coupons...">
         {(coupons) => (
           <>
-            <div className="grid sm:grid-cols-2 gap-4 mb-6">
-              <StatCard label="Active codes" value={coupons.filter((c) => c.status === "active").length} />
-              <StatCard label="Uses" value={coupons.reduce((sum, c) => sum + c.uses_count, 0)} hint="payments verified with a listed code" />
-            </div>
             {coupons.length === 0 && <EmptyState icon={Tag} title="No coupons" message="Customers pay the prices of the plans." />}
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {coupons.map((c) => (
@@ -68,7 +81,7 @@ export function AdminCoupons() {
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-lg">{c.code}</span>
                     {c.status !== "off" && (
-                      <button onClick={() => remove(c)} aria-label={`Delete coupon ${c.code}`} className="p-1.5 text-muted-foreground hover:text-destructive rounded">
+                      <button onClick={() => setDeleteTarget(c)} aria-label={`Delete coupon ${c.code}`} className="p-1.5 text-muted-foreground hover:text-destructive rounded">
                         <Trash2 className="size-4" />
                       </button>
                     )}
@@ -87,6 +100,16 @@ export function AdminCoupons() {
         )}
       </LoadState>
       {creating && <NewCoupon onClose={() => setCreating(false)} onCreated={load.reload} />}
+      <ConfirmActionDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={`Delete coupon ${deleteTarget?.code ?? ""}?`}
+        description="If this coupon was used in a checkout, the backend switches it off instead of deleting it. An unused coupon is permanently deleted."
+        confirmLabel="Delete coupon"
+        pendingLabel="Updating..."
+        pending={deleting}
+        onConfirm={remove}
+      />
     </>
   );
 }
@@ -149,7 +172,7 @@ function NewCoupon({ onClose, onCreated }: { onClose: () => void; onCreated: () 
           <Field label="Internal note"><input name="note" maxLength={100} className={input} /></Field>
           <fieldset className="text-sm">
             <legend className="text-xs font-semibold text-muted-foreground mb-1">Only for these plans (none: all)</legend>
-            {(plans.data ?? []).map((p) => (
+            {(plans.data ?? []).filter(isCustomerPlan).map((p) => (
               <label key={p.slug} className="mr-4 inline-flex items-center gap-1.5"><input type="checkbox" name="plan" value={p.slug} /> {p.name}</label>
             ))}
           </fieldset>

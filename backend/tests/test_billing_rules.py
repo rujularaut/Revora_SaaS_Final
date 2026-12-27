@@ -796,18 +796,19 @@ def test_google_reviews_are_not_copied_by_default(api, user, connect, at_google,
     assert len(at_google.calls) == asked and sql("SELECT * FROM reviews") == []
 
 
-def test_history_leaves_no_trace_and_nothing_is_counted(api, user, connect, at_google, sql, subscription):  # noqa: F811
+def test_reviews_before_link_are_imported_and_counted(api, user, connect, at_google, sql, subscription):  # noqa: F811
     connect(user)
     location = api("GET", "/locations", user).json()[0]["id"]
     link(api, user, G1, location_id=location)
     later = (datetime.now(timezone.utc) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     at_google.only(review("new", createTime=later, updateTime=later), *(review(f"secret-old-{i}", comment="old text") for i in range(3)))
     result = api("POST", f"/google/links/{location}/sync-reviews", user).json()
-    assert (result["total"], result["created"], result["not_imported"]) == (4, 1, 3)
-    assert [r["google_review_id"] for r in sql("SELECT google_review_id FROM reviews")] == ["new"]
-    for table in ("google_location_links", "monthly_usage", "billing_history", "locations", "reviews"):
-        assert "secret-old" not in str(sql(f"SELECT * FROM {table}")) and "old text" not in str(sql(f"SELECT * FROM {table}"))
-    assert sql("SELECT * FROM monthly_usage") == [] and subscription(user)["reviews_used"] == 0
+    assert (result["total"], result["created"], result["not_imported"]) == (4, 4, 0)
+    assert {r["google_review_id"] for r in sql("SELECT google_review_id FROM reviews")} == {
+        "new", "secret-old-0", "secret-old-1", "secret-old-2",
+    }
+    assert sql("SELECT reviews FROM monthly_usage")[0]["reviews"] == 4
+    assert subscription(user)["reviews_used"] == 4
 
 
 def test_production_refuses_to_copy_google_reviews():
@@ -816,6 +817,21 @@ def test_production_refuses_to_copy_google_reviews():
     result = run_python("import app.core.config", **{**SERVER, "GOOGLE_REVIEW_SYNC_ENABLED": "true"})
     assert result.returncode != 0 and "GOOGLE_REVIEW_SYNC_ENABLED must stay false" in result.stderr
     assert run_python("import app.core.config", **{**SERVER, "GOOGLE_REVIEW_SYNC_ENABLED": "false"}).returncode == 0
+
+
+def test_production_refuses_the_development_only_pilot():
+    from tests.test_config_and_migration import run_python
+    from tests.test_final_hardening import SERVER
+    result = run_python(
+        "import app.core.config",
+        **{
+            **SERVER,
+            "GOOGLE_REVIEW_SYNC_PILOT_ENABLED": "true",
+            "GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID": "1",
+            "GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID": "1",
+        },
+    )
+    assert result.returncode != 0 and "explicitly set to development or test" in result.stderr
 
 
 # --- The migration -----------------------------------------------------------------------------------------------------

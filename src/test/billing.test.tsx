@@ -5,9 +5,10 @@ import type { ReactElement } from "react";
 import { PlanNotice } from "@/components/billing/PlanNotice";
 import { INVOICE_STATES, type Invoice, type InvoiceState, type Plan, type Quote, type Subscription } from "@/lib/billing";
 import { AdminCoupons } from "@/pages/admin/AdminCoupons";
+import { AdminPlans } from "@/pages/admin/AdminPages";
 import AdminPayments from "@/pages/admin/AdminPayments";
 import Billing from "@/pages/user/Billing";
-import Locations from "@/pages/user/Locations";
+import BusinessLocations from "@/components/locations/BusinessLocations";
 
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 vi.mock("sonner", () => ({ toast }));
@@ -90,7 +91,7 @@ describe("Subscription status", () => {
     expect(text()).toContain("6 May 2030");
     expect(text()).toContain("1 of 5");
     expect(text()).toContain("12 of 500");
-    expect(text()).toContain("Already paid: Starter from 6 May 2030 to 5 Jun 2030");
+    expect(text()).toContain("Already paid: Legacy plan from 6 May 2030 to 5 Jun 2030");
     expect(text()).toContain("No automatic renewal");
     expect(text()).not.toMatch(/Auto-renew|Renews on|Most Popular|WELCOME50/);
   });
@@ -102,11 +103,11 @@ describe("Subscription status", () => {
     expect(screen.getByText("Ended on")).toBeInTheDocument();
   });
 
-  it("says that reviews from Google are not counted", async () => {
+  it("shows that new Google reviews count toward the monthly allowance", async () => {
     serveBilling(TRIAL);
     show(<Billing />);
     expect(await screen.findByText("12 of 500")).toBeInTheDocument();
-    expect(text()).toContain("Reviews from Google are not counted.");
+    expect(text()).toContain("new manual and Google reviews");
   });
 
   it.each([[false, true], [true, false]])("marks prices as provisional until they are confirmed (%s)", async (prices_confirmed, marked) => {
@@ -116,30 +117,22 @@ describe("Subscription status", () => {
     expect(text().includes("provisional")).toBe(marked);
   });
 
-  it("offers Starter only to customers for whom the server lists it", async () => {
-    serveBilling(TRIAL);
-    const { unmount } = show(<Billing />);
-    await screen.findByRole("button", { name: "Select Growth" });
-    expect(screen.queryByRole("button", { name: /Starter/ })).toBeNull();
-    unmount();
-
-    serveBilling({ ...TRIAL, kind: "paid", has_access: false }, [], {
-      "GET /plans": [STARTER, ...PLANS], "POST /billing/quote": { ...QUOTE, plan_name: "Starter", total_paise: 199900 },
-      "POST /billing/razorpay/order": ORDER,
-    });
+  it("shows only Growth and Pro even if the backend lists an older plan", async () => {
+    serveBilling(TRIAL, [], { "GET /plans": [STARTER, ...PLANS] });
     show(<Billing />);
-    fireEvent.click(await screen.findByRole("button", { name: "Renew Starter" }));
-    expect(text()).toContain("You can keep renewing it.");
-    await screen.findByTestId("total");
-    click("Continue to payment");
-    await waitFor(() => expect(checkout?.opened).toBe(1));
-    expect(posts("/billing/razorpay/order")[0].body).toMatchObject({ plan_slug: "starter", expected_total_paise: 199900 });
+    await screen.findByRole("button", { name: "Select Growth" });
+    expect(await screen.findByRole("button", { name: "Select Pro" })).toBeInTheDocument();
+    expect(text()).not.toMatch(/Starter/i);
+    expect(screen.queryByRole("button", { name: /starter/i })).toBeNull();
   });
 
-  it("extends a running Starter plan", async () => {
+  it("shows a legacy subscription without offering the retired plan", async () => {
     serveBilling({ ...PAID, plan_slug: "starter", plan_name: "Starter" }, [], { "GET /plans": [STARTER, ...PLANS] });
     show(<Billing />);
-    expect(await screen.findByRole("button", { name: "Extend Starter" })).toBeEnabled();
+    expect(await screen.findByText("Legacy plan")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Select Growth" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Select Pro" })).toBeEnabled();
+    expect(text()).not.toMatch(/Starter/i);
   });
 
   it("says that a dispute pauses the plan, and sells nothing meanwhile", async () => {
@@ -194,7 +187,7 @@ describe("Subscription status", () => {
   it("marks paused locations", async () => {
     const location = { name: "A", address: "x", city: "Pune", country: "India", rating: null, total_reviews: 0, pending_replies: 0, negative_reviews: 0, auto_reply_mode: "Safe", whatsapp: null, status: "Not connected" };
     serve({ "GET /locations": [{ ...location, id: 1, in_plan: true }, { ...location, id: 2, name: "B", in_plan: false }] });
-    show(<Locations />);
+    show(<BusinessLocations />);
     expect((await screen.findByText("B")).closest(".card-soft")).toHaveTextContent("Paused");
     expect(screen.getByText("A").closest(".card-soft")).not.toHaveTextContent("Paused");
   });
@@ -391,6 +384,42 @@ describe("Administration", () => {
     expect(card).toHaveTextContent("5% off");
     expect(card).toHaveTextContent("Used 0 of 3 times, at most 1 per customer");
     expect(card).toHaveTextContent("Expired");
+    expect(text()).not.toMatch(/Active codes|payments verified with a listed code/);
+  });
+
+  it("only lists Growth and Pro in plan management", async () => {
+    serve({
+      "GET /admin/plans": [
+        { id: "starter-id", slug: "starter", name: "Starter", price_inr: 100, price_usd: 1, locations_limit: 1, reviews_limit: 10, features: [], is_active: false },
+        { id: "growth-id", slug: "growth", name: "Growth", price_inr: 4999, price_usd: 69, locations_limit: 5, reviews_limit: 2500, features: [], is_active: true },
+        { id: "pro-id", slug: "scale", name: "Pro", price_inr: 9999, price_usd: 139, locations_limit: 20, reviews_limit: 10000, features: [], is_active: true },
+      ],
+    });
+    show(<AdminPlans />);
+    expect(await screen.findByRole("heading", { name: "Growth" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pro" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Starter" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("no plan-update endpoint");
+  });
+
+  it("cancels coupon deletion safely and confirms the server-managed outcome", async () => {
+    const activeCoupon = { ...coupon, status: "active" };
+    serve({
+      "GET /admin/coupons": [activeCoupon],
+      "DELETE /admin/coupons/1": { status: "deleted" },
+    });
+    show(<AdminCoupons />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete coupon OLD" }));
+    let dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("used in a checkout");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(requests.some((request) => request.method === "DELETE")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete coupon OLD" }));
+    dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete coupon" }));
+    await waitFor(() => expect(requests.some((request) => request.method === "DELETE")).toBe(true));
   });
 
   it("sends the rules of a fixed discount", async () => {
@@ -410,6 +439,16 @@ describe("Administration", () => {
       code: "FLAT", discount_type: "fixed", discount_amount_inr: 1000, valid_until: "2030-01-31", max_uses: null, max_uses_per_user: 1,
       plan_slugs: ["scale"], first_purchase_only: false, note: "",
     });
+  });
+
+  it("only offers Growth and Pro for coupon plan restrictions", async () => {
+    serve({ "GET /admin/coupons": [], "GET /admin/plans": [STARTER, ...PLANS] });
+    show(<AdminCoupons />);
+    fireEvent.click(await screen.findByRole("button", { name: "New coupon" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByLabelText("Growth")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Pro")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Starter")).toBeNull();
   });
 
   it("asks an administrator about money that does not fit", async () => {

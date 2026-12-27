@@ -1,27 +1,30 @@
 """Copies the Google reviews of ONE linked location into the reviews table.
 
-A synchronization counts as successful only if Google's whole listing was read, understood
-and stored. Everything is read first and then saved in one transaction together with the
-success itself, so a failure leaves the stored reviews exactly as they were.
+A synchronization counts as successful only if Google's whole listing was read and understood.
+Eligible reviews and its outcome are saved together, so a failure leaves stored reviews unchanged.
 
 It never deletes a review, generates text, sends a message or publishes a reply.
 """
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select, update
+from fastapi import HTTPException
+from sqlalchemy import delete, or_, select, update
 
-from app.core import google_reviews
+from app.core import google_reviews, rate_limit
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.google_client import GoogleError
 from app.core.google_reviews import GoogleReview
-from app.models.google import REVIEWS_SYNC_ABANDONED_AFTER, GoogleLocationLink
+from app.core.subscription import count_reviews, get_entitlement, locations_in_plan, lock_business, reviews_used
+from app.models.business import Business
+from app.models.google import REVIEWS_SYNC_ABANDONED_AFTER, GoogleConnection, GoogleLocationLink
 from app.models.location import Location
 from app.models.review import Review
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +35,8 @@ MAX_DURATION = 300
 LISTING_ATTEMPTS = 3
 #: A synchronization older than this died with its process; another may take over.
 ABANDONED_AFTER = REVIEWS_SYNC_ABANDONED_AFTER
+GOOGLE_REVIEW_RETENTION_DAYS = 30
+RETENTION_INTERVAL_SECONDS = 24 * 60 * 60
 
 ANONYMOUS = "Google user"
 
@@ -41,13 +46,15 @@ class SyncResult:
     location_id: int
     started_at: datetime
     finished_at: datetime
-    total: int  # Reviews on Google; the sum of the next three and not_imported
+    total: int  # Reviews on Google; includes reviews skipped by the plan allowance
     created: int
     updated: int
     unchanged: int
+    skipped: int
+    skipped_reason: Optional[str]
     #: Stored earlier but not in this listing. Kept, and no longer confirmed by Google.
     not_returned: int
-    #: Written before the location was linked. Only part of this answer, never stored.
+    #: Retained for compatibility; reviews are no longer excluded based on link date.
     not_imported: int = 0
 
 
@@ -55,10 +62,10 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def sync_location(business_id: int, location_id: int) -> SyncResult:
+async def sync_location(business_id: int, location_id: int, review_limit: int) -> SyncResult:
     """Synchronize a location of this business. The caller takes `business_id` from the
     signed-in user. Uses its own sessions: none is open while waiting for Google."""
-    if not settings.GOOGLE_REVIEW_SYNC_ENABLED:
+    if not settings.google_review_sync_enabled_for(business_id, location_id):
         raise GoogleError("GOOGLE_SYNC_DISABLED", "Copying reviews from Google is not available yet.", 503)
     link = await _claim(business_id, location_id)
     started_at = link.reviews_sync_started_at
@@ -70,7 +77,7 @@ async def sync_location(business_id: int, location_id: int) -> SyncResult:
             raise GoogleError(
                 "GOOGLE_TIMEOUT", "Reading the reviews took too long. Please try again.", 504
             ) from None
-        return await _store(link, started_at, reviews)
+        return await _store(link, started_at, reviews, review_limit)
     except GoogleError as err:
         await _record_failure(link.id, started_at, err.code)
         raise
@@ -228,15 +235,17 @@ def _apply(row: Review, review: GoogleReview) -> bool:
     return changed
 
 
-async def _store(link: GoogleLocationLink, started_at: datetime, reviews: List[GoogleReview]) -> SyncResult:
+async def _store(
+    link: GoogleLocationLink, started_at: datetime, reviews: List[GoogleReview], review_limit: int
+) -> SyncResult:
     """Save the new and changed reviews and the success in one transaction.
 
-    Reviews from before the location was linked are not imported. Of these, nothing is kept: no
-    text, no id and no count. The plan's monthly allowance is not applied here, because it would
-    need a stored count or date taken from Google's data. That is why this is switched off.
+    Every new unique review consumes the existing monthly allowance. Existing reviews can still
+    be updated at the limit; reviews beyond the remaining allowance are reported as skipped.
     """
     async with AsyncSessionLocal() as db:
-        # Always lock in this order, as deleting a location does: location, link, reviews by id.
+        # Serialize review allowance updates before taking the location/link/review locks.
+        await lock_business(db, link.business_id)
         await db.execute(select(Location.id).where(Location.id == link.location_id).with_for_update(key_share=True, read=True))
         # Locked: unlinking, or a takeover of this synchronization, waits until we are done.
         current: Optional[GoogleLocationLink] = (
@@ -263,12 +272,19 @@ async def _store(link: GoogleLocationLink, started_at: datetime, reviews: List[G
         )
         stored = {row.google_review_id: row for row in rows.scalars()}
 
-        created = updated = not_imported = 0
+        remaining = max(0, review_limit - await reviews_used(db, link.business_id))
+        prioritized_ids = [
+            review.review_id
+            for review in sorted(reviews, key=lambda item: item.created_at, reverse=True)
+            if review.review_id not in stored
+        ][:remaining]
+        new_to_import = set(prioritized_ids)
+        created = updated = skipped = 0
         for review in sorted(reviews, key=lambda r: r.created_at):  # The inbox shows the highest id first
             row = stored.get(review.review_id)
             if row is None:
-                if review.created_at < link.created_at:
-                    not_imported += 1
+                if review.review_id not in new_to_import:
+                    skipped += 1
                     continue
                 created += 1
                 row = Review(
@@ -286,6 +302,8 @@ async def _store(link: GoogleLocationLink, started_at: datetime, reviews: List[G
             # When we asked, not when we saved: Google's 30-day storage limit counts from here.
             row.google_synced_at = started_at
 
+        await count_reviews(db, link.business_id, created)
+        current.reviews_sync_error = "REVIEW_LIMIT_REACHED" if skipped else None
         current.reviews_sync_finished_at = current.reviews_synced_at = finished_at = _now()
         await db.commit()
 
@@ -296,12 +314,105 @@ async def _store(link: GoogleLocationLink, started_at: datetime, reviews: List[G
         total=len(reviews),
         created=created,
         updated=updated,
-        unchanged=len(reviews) - created - updated - not_imported,
+        unchanged=len(reviews) - created - updated - skipped,
+        skipped=skipped,
+        skipped_reason="REVIEW_LIMIT_REACHED" if skipped else None,
         not_returned=len(stored.keys() - {r.review_id for r in reviews}),
-        not_imported=not_imported,
     )
     logger.info(
-        "Synchronized link %s: %s reviews, %s new, %s changed, %s not returned",
-        link.id, result.total, created, updated, result.not_returned,
+        "Synchronized link %s: %s reviews, %s new, %s changed, %s skipped, %s not returned",
+        link.id, result.total, created, updated, skipped, result.not_returned,
     )
     return result
+
+
+async def expire_google_reviews(now: Optional[datetime] = None) -> int:
+    """Delete expired Google review rows and database-cascaded derived records, never manual reviews."""
+    cutoff = (now or _now()) - timedelta(days=GOOGLE_REVIEW_RETENTION_DAYS)
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            delete(Review).where(
+                Review.google_review_id.is_not(None),
+                Review.google_synced_at.is_not(None),
+                Review.google_synced_at < cutoff,
+            )
+        )
+        await db.commit()
+        deleted = result.rowcount or 0
+    if deleted:
+        logger.info("Expired %s Google reviews", deleted)
+    return deleted
+
+
+async def run_retention_cleanup() -> None:
+    """Enforce the 30-day content limit on startup and once each day."""
+    while True:
+        try:
+            await expire_google_reviews()
+        except Exception as err:
+            logger.error("Google review retention cleanup failed: %s", type(err).__name__)
+        await asyncio.sleep(RETENTION_INTERVAL_SECONDS)
+
+
+async def poll_pilot_once() -> Optional[SyncResult]:
+    """Poll only the configured business/location, while its plan and location remain eligible."""
+    if (
+        not settings.GOOGLE_REVIEW_SYNC_PILOT_ENABLED
+        or not settings.is_local
+        or not settings.GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS
+    ):
+        return None
+
+    business_id = settings.GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID
+    location_id = settings.GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID
+    if business_id is None or location_id is None:
+        return None
+
+    async with AsyncSessionLocal() as db:
+        link = (
+            await db.execute(
+                select(GoogleLocationLink)
+                .join(GoogleConnection, GoogleConnection.id == GoogleLocationLink.connection_id)
+                .where(
+                    GoogleLocationLink.business_id == business_id,
+                    GoogleLocationLink.location_id == location_id,
+                    GoogleConnection.status == "connected",
+                )
+            )
+        ).scalar_one_or_none()
+        business = await db.get(Business, business_id)
+        user = await db.get(User, business.user_id) if business is not None else None
+        if link is None or user is None:
+            return None
+        entitlement = await get_entitlement(db, user)
+        if not entitlement.has_access or location_id not in await locations_in_plan(db, business_id, entitlement):
+            logger.info("Skipped Google review polling because pilot plan/location eligibility is absent")
+            return None
+        review_limit = entitlement.plan.reviews_limit
+
+    try:
+        await rate_limit.enforce(("google-review-sync", str(business_id), 10, 600))
+        result = await sync_location(business_id, location_id, review_limit)
+    except GoogleError as err:
+        logger.warning("Google review polling failed for pilot location: %s", err.code)
+        return None
+    except HTTPException as err:
+        logger.warning("Google review polling was rate limited: %s", err.status_code)
+        return None
+
+    logger.info(
+        "Google review pilot poll completed: %s imported, %s skipped",
+        result.created, result.skipped,
+    )
+    return result
+
+
+async def run_pilot_polling() -> None:
+    """Run the allowlisted polling fallback; no Pub/Sub or other Google workflow is invoked."""
+    interval = settings.GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await poll_pilot_once()
+        except Exception as err:
+            logger.error("Google review pilot polling failed: %s", type(err).__name__)

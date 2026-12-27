@@ -25,7 +25,6 @@ import AdminAuditLog from "@/pages/admin/AdminAuditLog";
 import UserLayout from "@/pages/user/UserLayout";
 import Overview from "@/pages/user/Overview";
 import Reviews from "@/pages/user/Reviews";
-import Locations from "@/pages/user/Locations";
 import AIReplies from "@/pages/user/AIReplies";
 import Alerts from "@/pages/user/Alerts";
 import GoogleProfile from "@/pages/user/GoogleProfile";
@@ -39,11 +38,10 @@ import Support from "@/pages/user/Support";
 import AdminLayout from "@/pages/admin/AdminLayout";
 import AdminOverview from "@/pages/admin/AdminOverview";
 import AdminUsers from "@/pages/admin/AdminUsers";
-import { AdminCoupons } from "@/pages/admin/AdminCoupons";
+import AdminCommercial from "@/pages/admin/AdminCommercial";
 import AdminPayments from "@/pages/admin/AdminPayments";
 import {
-  AdminBusinesses, AdminLocations, AdminReviewsMonitor, AdminSubscriptions,
-  AdminAIUsage, AdminWhatsAppLogs, AdminGoogleHealth, AdminPlans, AdminReports, AdminSupport, AdminSettings,
+  AdminReviewsMonitor, AdminAIUsage, AdminWhatsAppLogs, AdminGoogleHealth, AdminReports, AdminSupport, AdminSettings,
 } from "@/pages/admin/AdminPages";
 
 const queryClient = new QueryClient();
@@ -118,7 +116,7 @@ const App = () => (
             >
               <Route index element={<Overview />} />
               <Route path="reviews" element={<Reviews />} />
-              <Route path="locations" element={<Locations />} />
+              <Route path="locations" element={<Navigate to="/app/google" replace />} />
               <Route path="ai-replies" element={<AIReplies />} />
               <Route path="alerts" element={<Alerts />} />
               <Route path="google" element={<GoogleProfile />} />
@@ -140,17 +138,19 @@ const App = () => (
               }
             >
               <Route index element={<AdminOverview />} />
-              <Route path="users" element={<AdminUsers />} />
-              <Route path="businesses" element={<AdminBusinesses />} />
-              <Route path="locations" element={<AdminLocations />} />
+              <Route path="customers" element={<AdminUsers />} />
+              <Route path="users" element={<Navigate to="/admin/customers?view=users" replace />} />
+              <Route path="businesses" element={<Navigate to="/admin/customers?view=businesses" replace />} />
+              <Route path="locations" element={<Navigate to="/admin/customers?view=locations" replace />} />
               <Route path="reviews" element={<AdminReviewsMonitor />} />
               <Route path="payments" element={<AdminPayments />} />
-              <Route path="subscriptions" element={<AdminSubscriptions />} />
-              <Route path="coupons" element={<AdminCoupons />} />
+              <Route path="commercial" element={<AdminCommercial />} />
+              <Route path="subscriptions" element={<Navigate to="/admin/commercial" replace />} />
+              <Route path="coupons" element={<Navigate to="/admin/commercial?view=coupons" replace />} />
               <Route path="ai-usage" element={<AdminAIUsage />} />
               <Route path="whatsapp-logs" element={<AdminWhatsAppLogs />} />
               <Route path="google-health" element={<AdminGoogleHealth />} />
-              <Route path="plans" element={<AdminPlans />} />
+              <Route path="plans" element={<Navigate to="/admin/commercial?view=plans" replace />} />
               <Route path="reports" element={<AdminReports />} />
               <Route path="support" element={<AdminSupport />} />
               <Route path="audit-log" element={<AdminAuditLog />} />

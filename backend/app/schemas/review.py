@@ -98,6 +98,7 @@ class ReviewResponse(BaseModel):
     location_id: int
     location_name: Optional[str] = None
     business_id: int
+    ai_suggestions_available: bool = False
     ai_engine: Optional[str] = None
     ai_model: Optional[str] = None
     ai_tone: Optional[str] = None

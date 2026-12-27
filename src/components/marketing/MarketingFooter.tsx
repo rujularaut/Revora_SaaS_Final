@@ -24,7 +24,6 @@ export default function MarketingFooter() {
           <ul className="space-y-2 text-foreground/70">
             <li><Link to="/about">About</Link></li>
             <li><Link to="/contact">Help</Link></li>
-            <li><Link to="/admin/login">Admin</Link></li>
           </ul>
         </div>
       </div>

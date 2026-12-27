@@ -258,7 +258,11 @@ def test_status_shows_the_last_synchronization(api, linked, imported, sql, monke
     assert synced["reviews_sync_state"] == "succeeded" and synced["reviews_synced_at"]
     # A later failure does not hide when it last worked.
     sql("UPDATE google_location_links SET reviews_sync_error = 'GOOGLE_TIMEOUT'")
-    assert status()["links"][0] == {**synced, "reviews_sync_state": "failed"}
+    assert status()["links"][0] == {
+        **synced,
+        "reviews_sync_state": "failed",
+        "reviews_sync_error": "GOOGLE_TIMEOUT",
+    }
     sql("UPDATE google_location_links SET reviews_sync_error = NULL, reviews_sync_finished_at = NULL, reviews_sync_started_at = now()")
     assert status()["links"][0]["reviews_sync_state"] == "running"
     sql("UPDATE google_location_links SET reviews_sync_started_at = now() - interval '1 hour'")

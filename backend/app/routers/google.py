@@ -7,14 +7,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import google_client, google_connection, google_review_sync, rate_limit
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.business import Business
 from app.models.google import GoogleLocationLink
 from app.models.location import Location, LocationStatus
 from app.models.user import User
-from app.core.subscription import Entitlement, require_location, require_room_for_location
+from app.core.subscription import (
+    Entitlement,
+    locations_in_plan,
+    require_location,
+    require_room_for_location,
+)
 from app.routers.auth import get_current_user
-from app.routers.plan_access import require_plan
+from app.routers.plan_access import current_entitlement, require_plan
 from app.schemas.ids import RowId
 from app.schemas.google import (
     GoogleAccountResponse,
@@ -66,9 +72,32 @@ def _address(location: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
+async def _status_for_plan(
+    business: Business, entitlement: Entitlement, db: AsyncSession
+) -> Dict[str, Any]:
+    result = await google_connection.status(db, business.id)
+    links = result.get("links", [])
+    eligible_locations = await locations_in_plan(db, business.id, entitlement)
+    for link in links:
+        in_plan = link["location_id"] in eligible_locations
+        link["in_plan"] = in_plan
+        link["review_sync_available"] = (
+            entitlement.has_access and in_plan and link["review_sync_available"]
+        )
+    result["links"] = links
+    result["review_sync_available"] = any(
+        link["review_sync_available"] for link in links
+    )
+    return result
+
+
 @router.get("/status", response_model=GoogleStatusResponse)
-async def get_status(business: Business = Depends(get_business), db: AsyncSession = Depends(get_db)):
-    return await google_connection.status(db, business.id)
+async def get_status(
+    business: Business = Depends(get_business),
+    entitlement: Entitlement = Depends(current_entitlement),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _status_for_plan(business, entitlement, db)
 
 
 @router.post("/oauth/start", response_model=GoogleAuthorizationResponse, dependencies=[Depends(require_plan), Depends(limit_google)])
@@ -77,10 +106,11 @@ async def start_oauth(business: Business = Depends(get_business), db: AsyncSessi
     return {"authorization_url": await google_connection.start(db, business.user_id, business.id)}
 
 
-@router.post("/oauth/complete", response_model=GoogleStatusResponse, dependencies=[Depends(require_plan), Depends(limit_google)])
+@router.post("/oauth/complete", response_model=GoogleStatusResponse, dependencies=[Depends(limit_google)])
 async def complete_oauth(
     req: GoogleCompleteRequest,
     business: Business = Depends(get_business),
+    entitlement: Entitlement = Depends(require_plan),
     db: AsyncSession = Depends(get_db),
 ):
     """Finish connecting. Google redirects to the frontend, which calls this with the
@@ -89,7 +119,7 @@ async def complete_oauth(
         await google_connection.complete(db, business.user_id, business.id, req.code, req.state)
     except IntegrityError:
         raise HTTPException(status.HTTP_409_CONFLICT, "Another connection attempt just finished. Please refresh.")
-    return await google_connection.status(db, business.id)
+    return await _status_for_plan(business, entitlement, db)
 
 
 @router.post("/disconnect", response_model=GoogleDisconnectResponse)
@@ -205,11 +235,18 @@ async def link_location(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=409, detail="This location is already linked. Unlink it first.")
+    in_plan = location.id in await locations_in_plan(db, business.id, entitlement)
     return {
         "location_id": location.id,
         "location_name": location.name,
         "google_location": req.google_location,
         "google_title": title,
+        "in_plan": in_plan,
+        "review_sync_available": (
+            entitlement.has_access
+            and in_plan
+            and settings.google_review_sync_enabled_for(business.id, location.id)
+        ),
     }
 
 
@@ -227,7 +264,9 @@ async def sync_reviews(
     await db.commit()  # Do not hold a connection and an open transaction while Google answers
     # Google's quota is shared by all businesses.
     await rate_limit.enforce(("google-review-sync", str(business.id), 10, 600))
-    return await google_review_sync.sync_location(business.id, location_id)
+    return await google_review_sync.sync_location(
+        business.id, location_id, entitlement.plan.reviews_limit
+    )
 
 
 @router.delete("/links/{location_id}", status_code=status.HTTP_204_NO_CONTENT)

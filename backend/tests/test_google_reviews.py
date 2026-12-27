@@ -345,11 +345,9 @@ async def collect(db, location=G1):
 
 
 @pytest.fixture
-def linked(api, connect, user, google, sql):  # noqa: F811
+def linked(api, connect, user):  # noqa: F811
     connect(user)
     assert link(api, user).status_code == 201
-    # Linked before the simulated reviews were written: earlier ones are not imported.
-    sql("UPDATE google_location_links SET created_at = '2000-01-01'")
     return user
 
 

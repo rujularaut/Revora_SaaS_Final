@@ -66,6 +66,7 @@ function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacy
     country: "India",
     businessName: "",
     businessCategory: "Restaurant",
+    customBusinessCategory: "",
     password: "",
     confirmPassword: "",
   });
@@ -185,6 +186,16 @@ function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacy
       return;
     }
 
+    if (form.businessCategory === "Other" && !form.customBusinessCategory.trim()) {
+      toast.error("Please enter your business category.");
+      return;
+    }
+
+    if (form.businessCategory === "Other" && form.customBusinessCategory.trim().length > 100) {
+      toast.error("Business category must be 100 characters or fewer.");
+      return;
+    }
+
     if (!isVerified && !skipOtp) {
       toast.error("Please verify your phone number via OTP before completing signup.");
       return;
@@ -224,7 +235,10 @@ function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacy
         skipPhoneVerification: skipOtp && !isVerified,
         country: form.country,
         businessName: form.businessName.trim(),
-        businessCategory: form.businessCategory,
+        businessCategory:
+          form.businessCategory === "Other"
+            ? form.customBusinessCategory.trim()
+            : form.businessCategory,
       });
 
       toast.success(
@@ -381,11 +395,13 @@ function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacy
             required
           />
           <div>
-            <label className="text-sm font-medium">Business category</label>
+            <label htmlFor="businessCategory" className="text-sm font-medium">Business category</label>
             <select
+              id="businessCategory"
               name="businessCategory"
               value={form.businessCategory}
               onChange={handleChange}
+              required
               className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
               {categories.map((c) => (
@@ -396,6 +412,17 @@ function SignupForm({ termsUrl, privacyUrl }: { termsUrl: string | null; privacy
             </select>
           </div>
         </div>
+        {form.businessCategory === "Other" && (
+          <Field
+            label="Custom business category *"
+            name="customBusinessCategory"
+            value={form.customBusinessCategory}
+            onChange={handleChange}
+            placeholder="Describe your business"
+            maxLength={100}
+            required
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <Field

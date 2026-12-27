@@ -162,6 +162,124 @@ def test_repeating_changes_nothing_but_the_confirmation(sync, stored, state):
                {k: v for k, v in row.items() if k not in ignored}
 
 
+def test_new_imports_use_remaining_plan_allowance_and_updates_still_work(sync, at_google, stored, sql, api, linked):
+    target = sql("SELECT business_id FROM google_location_links LIMIT 1")[0]
+    review_limit = sql("SELECT reviews_limit FROM plans WHERE slug = 'starter'")[0]["reviews_limit"]
+    sql(
+        "INSERT INTO monthly_usage (business_id, month, reviews) "
+        "VALUES (:business_id, date_trunc('month', now())::date, :used)",
+        business_id=target["business_id"],
+        used=review_limit - 1,
+    )
+    at_google.only(
+        review("r1", comment="First", createTime="2026-03-01T00:00:00Z"),
+        review("r2", comment="Second", createTime="2026-02-01T00:00:00Z"),
+        review("r3", comment="Third", createTime="2026-01-01T00:00:00Z"),
+    )
+
+    result = sync()
+    assert (result["created"], result["updated"], result["skipped"], result["skipped_reason"]) == (
+        1, 0, 2, "REVIEW_LIMIT_REACHED",
+    )
+    assert set(stored()) == {"r1"}
+    assert sql("SELECT reviews FROM monthly_usage")[0]["reviews"] == review_limit
+    status = api("GET", "/google/status", linked).json()["links"][0]
+    assert (status["reviews_sync_state"], status["reviews_sync_error"]) == ("partial", "REVIEW_LIMIT_REACHED")
+
+    at_google.only(review("r1", comment="Updated"), review("r2"), review("r3"))
+    result = sync()
+    assert (result["created"], result["updated"], result["skipped"]) == (0, 1, 2)
+    assert stored()["r1"]["text"] == "Updated"
+    assert sql("SELECT reviews FROM monthly_usage")[0]["reviews"] == review_limit
+
+
+def test_pilot_allows_only_the_configured_business_and_location(sync, sql, at_google, api, linked, monkeypatch):
+    from app.core.config import settings
+
+    target = sql("SELECT business_id, location_id FROM google_location_links LIMIT 1")[0]
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_ENABLED", False)
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_ENABLED", True)
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID", target["business_id"])
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID", target["location_id"])
+
+    assert settings.google_review_sync_enabled_for(target["business_id"], target["location_id"])
+    assert not settings.google_review_sync_enabled_for(target["business_id"], target["location_id"] + 1)
+    assert sync()["created"] == 3
+    status = api("GET", "/google/status", linked).json()
+    assert status["review_sync_available"] is True
+    assert status["links"][0]["review_sync_available"] is True
+    refused = api("POST", f"/google/links/{target['location_id'] + 1}/sync-reviews", linked)
+    assert (refused.status_code, refused.json()["code"]) == (503, "GOOGLE_SYNC_DISABLED")
+    assert len(at_google.calls) == 3
+
+
+def test_status_disables_locations_outside_the_plan(api, linked, sql, at_google):  # noqa: F811
+    second_link = link(api, linked, G2).json()
+    first_id = sql(
+        "SELECT location_id FROM google_location_links WHERE location_id <> :second_id",
+        second_id=second_link["location_id"],
+    )[0]["location_id"]
+    sql("UPDATE plans SET locations_limit = 2 WHERE slug = 'starter'")
+
+    links = api("GET", "/google/status", linked).json()["links"]
+    by_id = {item["location_id"]: item for item in links}
+    assert by_id[first_id]["in_plan"] is True
+    assert by_id[second_link["location_id"]]["in_plan"] is False
+    assert by_id[second_link["location_id"]]["review_sync_available"] is False
+
+    calls = len(at_google.calls)
+    refused = api("POST", f"/google/links/{second_link['location_id']}/sync-reviews", linked)
+    assert (refused.status_code, refused.json()["code"]) == (403, "LOCATION_NOT_IN_PLAN")
+    assert len(at_google.calls) == calls
+
+
+def test_retention_deletes_only_expired_google_reviews_and_cascades_alerts(sync, sql, client):
+    sync()
+    sql("UPDATE reviews SET google_synced_at = now() - interval '31 days' WHERE google_review_id IS NOT NULL")
+    sql(
+        "INSERT INTO whatsapp_review_alerts (created_at, updated_at, review_id, business_id, recipient_phone, "
+        "alert_state, delivery_status, attempts) "
+        "SELECT now(), now(), id, business_id, '+15550000000', 'OPEN', 'UNKNOWN', 0 "
+        "FROM reviews WHERE google_review_id = 'r1'"
+    )
+    sql(
+        "INSERT INTO reviews (created_at, updated_at, reviewer_name, avatar_initials, rating, text, review_date, "
+        "sentiment, ai_draft, user_action, reply_status, action_status, google_posting_status, location_id, business_id) "
+        "SELECT now(), now(), 'Manual', 'M', 5, 'manual', 'Today', 'Positive', '', 'Pending', 'Waiting', "
+        "'WAITING', 'NOT_CONNECTED', location_id, business_id FROM google_location_links LIMIT 1"
+    )
+
+    assert client.portal.call(google_review_sync.expire_google_reviews) == 3
+    assert sql("SELECT count(*) n FROM reviews WHERE google_review_id IS NOT NULL")[0]["n"] == 0
+    assert sql("SELECT count(*) n FROM reviews WHERE google_review_id IS NULL")[0]["n"] == 1
+    assert sql("SELECT * FROM whatsapp_review_alerts") == []
+
+
+def test_polling_is_disabled_without_the_explicit_pilot(client, at_google, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_ENABLED", False)
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS", 0)
+    assert client.portal.call(google_review_sync.poll_pilot_once) is None
+    assert at_google.calls == []
+
+
+def test_polling_uses_only_the_allowlisted_eligible_location(client, sql, linked, at_google, stored, monkeypatch):
+    from app.core.config import settings
+
+    target = sql("SELECT business_id, location_id FROM google_location_links LIMIT 1")[0]
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_ENABLED", False)
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_ENABLED", True)
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_BUSINESS_ID", target["business_id"])
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_PILOT_LOCATION_ID", target["location_id"])
+    monkeypatch.setattr(settings, "GOOGLE_REVIEW_SYNC_POLL_INTERVAL_SECONDS", 900)
+
+    result = client.portal.call(google_review_sync.poll_pilot_once)
+    assert result is not None and result.created == 3
+    assert len(at_google.calls) == 3
+    assert set(stored()) == {"r1", "r2", "r3"}
+
+
 def test_changes_on_google_are_taken_over(sync, at_google, stored):
     at_google.only(review("r1", comment="Great", reviewReply={"comment": "Old"}), review("r2"))
     sync()
@@ -368,7 +486,7 @@ def test_interrupted_synchronization_is_recorded(client, linked, sync, state, sq
             await asyncio.sleep(20)
 
         monkeypatch.setattr(google_review_sync, "_fetch", endless)
-        task = asyncio.create_task(google_review_sync.sync_location(target["business_id"], target["location_id"]))
+        task = asyncio.create_task(google_review_sync.sync_location(target["business_id"], target["location_id"], 500))
         await asyncio.wait_for(reading.wait(), 10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -408,7 +526,7 @@ def test_only_one_at_a_time(sync, while_reading, state):
 
     async def second(link_):
         with pytest.raises(GoogleError) as caught:
-            await google_review_sync.sync_location(link_.business_id, link_.location_id)
+            await google_review_sync.sync_location(link_.business_id, link_.location_id, 500)
         seen.append(caught.value.code)
 
     while_reading(second)
@@ -469,7 +587,7 @@ def test_location_deleted_while_storing_is_no_deadlock(client, linked, sync, sto
     async def main():
         async with engine.connect() as deleting:
             await deleting.execute(text("SELECT 1 FROM locations WHERE id = :l FOR UPDATE"), {"l": target["l"]})
-            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"]))
+            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"], 500))
             await someone_is_blocked()
             await deleting.execute(text("DELETE FROM locations WHERE id = :l"), {"l": target["l"]})
             await deleting.commit()
@@ -525,7 +643,7 @@ def test_reviews_are_locked_in_the_order_of_their_ids(client, sync, at_google, s
     async def main():
         async with engine.connect() as acting:
             await acting.execute(text("SELECT 1 FROM reviews WHERE id = :i FOR UPDATE"), {"i": ids[0]})
-            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"]))
+            task = asyncio.create_task(google_review_sync.sync_location(target["b"], target["l"], 500))
             await someone_is_blocked()
             await acting.execute(text("SELECT 1 FROM reviews WHERE id = :i FOR UPDATE NOWAIT"), {"i": ids[-1]})
             await acting.commit()
