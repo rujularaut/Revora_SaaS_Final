@@ -26,8 +26,8 @@ export default function ForgotPassword() {
 
       setSubmitted(true);
       toast.info(res.message);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to process request. Please try again.");
+    } catch (err) {
+      toast.error((err instanceof Error && err.message) || "Failed to process request. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -72,7 +72,7 @@ export default function ForgotPassword() {
             type="email"
             name="email"
             value={email}
-            onChange={(e: any) => setEmail(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEmail(e.target.value)}
             placeholder="you@business.com"
             required
           />

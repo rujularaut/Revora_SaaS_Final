@@ -44,8 +44,8 @@ export default function ResetPassword() {
 
       toast.success("Password reset successfully! You can now log in.");
       navigate("/login");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to reset password. The link may have expired.");
+    } catch (err) {
+      toast.error((err instanceof Error && err.message) || "Failed to reset password. The link may have expired.");
     } finally {
       setLoading(false);
     }
@@ -73,7 +73,7 @@ export default function ResetPassword() {
           type="password"
           name="password"
           value={password}
-          onChange={(e: any) => setPassword(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
           placeholder="••••••••"
           required
         />
@@ -82,7 +82,7 @@ export default function ResetPassword() {
           type="password"
           name="confirmPassword"
           value={confirmPassword}
-          onChange={(e: any) => setConfirmPassword(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setConfirmPassword(e.target.value)}
           placeholder="••••••••"
           required
         />
