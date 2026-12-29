@@ -1,9 +1,10 @@
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.core.plans import ANNUAL_DISCOUNT_PERCENT
+from app.schemas.text import Storable
 
 
 class PlanBase(BaseModel):
@@ -18,12 +19,13 @@ class PlanBase(BaseModel):
 
 
 class PlanCreate(PlanBase):
-    name: str = Field(min_length=1, max_length=100)
+    name: Annotated[str, Storable] = Field(min_length=1, max_length=100)
     slug: str = Field(max_length=50, pattern=r"^[a-z0-9][a-z0-9-]*$")
     price_inr: int = Field(ge=0, le=10_000_000)
     price_usd: int = Field(ge=0, le=10_000_000)
     locations_limit: int = Field(default=1, ge=1, le=100_000)
     reviews_limit: int = Field(default=500, ge=1, le=100_000_000)
+    features: List[Annotated[str, Storable]] = []
 
 
 class PlanUpdate(BaseModel):
@@ -76,7 +78,7 @@ class CouponCreate(BaseModel):
     max_uses_per_user: Optional[int] = Field(default=1, ge=1, le=1000)
     plan_slugs: Optional[List[str]] = Field(default=None, max_length=50)
     first_purchase_only: bool = False
-    note: str = Field(default="", max_length=100)
+    note: Annotated[str, Storable] = Field(default="", max_length=100)
 
     @field_validator("code")
     @classmethod

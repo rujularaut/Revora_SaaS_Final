@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.exceptions import coded_error
 from app.core.review_metrics import locations_without_totals, review_totals
 from app.core.subscription import Entitlement, locations_in_plan, require_room_for_location
 from app.routers.auth import get_current_user
@@ -13,7 +14,7 @@ from app.models.user import User
 from app.models.location import Location
 from app.models.review import Review
 from app.schemas.ids import RowId
-from app.schemas.location import LocationCreate, LocationUpdate, LocationResponse
+from app.schemas.location import AUTO_REPLY_MODES, LocationCreate, LocationUpdate, LocationResponse
 
 router = APIRouter(prefix="/locations", tags=["Locations Management"])
 
@@ -111,6 +112,8 @@ async def update_location(
     if not location:
         raise HTTPException(status_code=404, detail="Location not found")
 
+    if req.auto_reply_mode not in (None, *AUTO_REPLY_MODES, location.auto_reply_mode):
+        raise coded_error(422, "INVALID_AUTO_REPLY_MODE", "Choose Safe or Auto as the auto-reply mode.")
     if req.name is not None:
         location.name = req.name.strip()
     if req.address is not None:

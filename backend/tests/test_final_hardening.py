@@ -77,12 +77,18 @@ def test_plans_and_coupons_are_recorded(api, admin, audit, sql):
     assert api("DELETE", f"/admin/coupons/{coupon.json()['id']}", admin).status_code == 404
     plan = {"name": "A", "slug": "audit-plan", "price_inr": 1, "price_usd": 1}
     assert api("POST", "/admin/plans", admin, json=plan).status_code == 200
-    # The same slug again breaks a database rule: nothing is changed, and that is recorded.
-    assert api("POST", "/admin/plans", admin, json=plan).status_code == 500
+    assert api("POST", "/admin/plans", admin, json=plan).status_code == 409
+    # Another database rule is broken: nothing is changed, and that is recorded.
+    sql("ALTER TABLE plans ADD CONSTRAINT ck_test_only CHECK (slug <> 'audit-broken')")
+    try:
+        assert api("POST", "/admin/plans", admin, json={**plan, "slug": "audit-broken"}).status_code == 500
+    finally:
+        sql("ALTER TABLE plans DROP CONSTRAINT ck_test_only")
     assert [(a, t, o) for _, a, _, t, o in audit()] == [
         ("coupon.create", "AUDIT1", "success"), ("coupon.delete", "AUDIT1", "success"),
         ("coupon.delete", coupon.json()["id"], "refused"),
-        ("plan.create", "audit-plan", "success"), ("plan.create", "audit-plan", "failed"),
+        ("plan.create", "audit-plan", "success"), ("plan.create", "audit-plan", "refused"),
+        ("plan.create", "audit-broken", "failed"),
     ]
     sql("DELETE FROM plans WHERE slug = 'audit-plan'")
 

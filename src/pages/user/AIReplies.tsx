@@ -26,7 +26,7 @@ export default function AIReplies() {
 
   // Dynamic live preview generator state
   const [previewReview, setPreviewReview] = useState("The ambience was incredible and food was delicious! Service was very attentive.");
-  const [preview, setPreview] = useState<{ text: string; tone: string; isTemplate: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ text: string; tone: string; lang: string; status: string } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [generatingPreview, setGeneratingPreview] = useState(false);
 
@@ -64,7 +64,7 @@ export default function AIReplies() {
           language_preference: lang,
         },
       });
-      setPreview({ text: res.generated_draft, tone, isTemplate: res.ai_status === "fallback" });
+      setPreview({ text: res.generated_draft, tone, lang, status: res.ai_status });
     } catch (err) {
       setPreview(null);
       setPreviewError(messageOf(err));
@@ -214,13 +214,19 @@ export default function AIReplies() {
           </button>
 
           {previewError && <p role="alert" className="text-xs text-destructive">{previewError}</p>}
-          {preview && !generatingPreview && (
+          {preview?.status === "unavailable" && !generatingPreview && (
+            <p role="status" className="rounded-2xl border border-border p-4 text-xs text-muted-foreground">
+              No preview {preview.lang === "Auto-detect" ? "in the language of this review" : `in ${preview.lang}`} right now: AI is
+              not available, and the standard templates are only in English. Your settings are not affected. Please try again later.
+            </p>
+          )}
+          {preview && preview.status !== "unavailable" && !generatingPreview && (
             <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-xs space-y-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                <Bot className="size-3.5" /> {preview.isTemplate ? "Standard template" : `AI draft (${preview.tone} tone)`}
+                <Bot className="size-3.5" /> {preview.status === "fallback" ? "Standard template (English)" : `AI draft (${preview.tone} tone)`}
               </div>
               <p className="text-foreground/90 italic leading-relaxed">&ldquo;{preview.text}&rdquo;</p>
-              {preview.isTemplate && <p className="text-muted-foreground">AI is not available right now, so this is not an AI draft.</p>}
+              {preview.status === "fallback" && <p className="text-muted-foreground">AI is not available right now, so this is not an AI draft.</p>}
             </div>
           )}
 

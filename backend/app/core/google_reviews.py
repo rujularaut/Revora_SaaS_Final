@@ -20,6 +20,7 @@ import httpx
 from app.core import google_client, google_connection
 from app.core.database import AsyncSessionLocal
 from app.core.google_client import ACCOUNT_NAME, LOCATION_NAME, GoogleError, Unauthorized
+from app.core.review_decisions import MAX_REPLY_BYTES
 from app.models.google import GoogleLocationLink
 from app.models.review import Review
 
@@ -30,7 +31,6 @@ PAGE_SIZE = 50  # Google's maximum
 #: 50,000 reviews of one location. Reaching it is an error, never a shortened list.
 MAX_PAGES = 1000
 MAX_PAGE_TOKEN_LENGTH = 4096
-MAX_REPLY_BYTES = 4096
 
 MAX_ATTEMPTS = 4
 BASE_DELAY, MAX_DELAY = 1.0, 20.0  # seconds

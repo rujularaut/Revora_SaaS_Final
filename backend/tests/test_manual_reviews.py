@@ -241,7 +241,7 @@ def test_a_review_deleted_while_the_ai_writes(api, owner, add, sql, client, monk
     async def slow(**kwargs):
         async with engine.begin() as connection:
             await connection.execute(text("DELETE FROM reviews"))
-        return {"reply": "Late"}
+        return {"reply": "Late", "status": "generated"}
     monkeypatch.setattr(reviews, "generate_ai_reply", slow)
     assert api("POST", f"/reviews/{saved['id']}/regenerate-ai", owner).status_code == 404
 

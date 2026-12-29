@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import logging
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -224,27 +225,37 @@ def test_missing_configuration_is_reported(api, user, google, monkeypatch, name)
 # --- Testing mode, expiry and revocation ----------------------------------------
 
 
-def days_left(sql):
-    row = sql("SELECT extract(epoch FROM refresh_token_expires_at - now()) / 86400 AS d FROM google_connections")
-    return row[0]["d"]
+@pytest.fixture
+def connected_at(monkeypatch):
+    """Stops the clock that expiry times are calculated with. The database has a clock of its own,
+    which may differ, so expiry times are not compared with its now()."""
+    from app.core import google_connection
+    now = datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+    monkeypatch.setattr(google_connection, "_now", lambda: now)
+    return now
 
 
-def test_refresh_token_expiry_in_testing_mode(connect, user, google, sql):
+def refresh_token_expiry(sql):
+    [row] = sql("SELECT refresh_token_expires_at FROM google_connections")
+    return row["refresh_token_expires_at"]
+
+
+def test_refresh_token_expiry_in_testing_mode(connect, user, google, sql, connected_at):
     connect(user)
-    assert 6.9 < days_left(sql) <= 7
+    assert refresh_token_expiry(sql) == connected_at + timedelta(days=7)
 
 
-def test_refresh_token_expiry_reported_by_google_wins(connect, user, google, sql):
+def test_refresh_token_expiry_reported_by_google_wins(connect, user, google, sql, connected_at):
     google.extra = {"refresh_token_expires_in": 86400}
     connect(user)
-    assert 0.9 < days_left(sql) <= 1
+    assert refresh_token_expiry(sql) == connected_at + timedelta(days=1)
 
 
 def test_no_expiry_outside_testing_mode(connect, user, google, sql, monkeypatch):
     from app.core.config import settings
     monkeypatch.setattr(settings, "GOOGLE_OAUTH_TESTING_MODE", False)
     connect(user)
-    assert days_left(sql) is None
+    assert refresh_token_expiry(sql) is None
 
 
 def test_expired_access_token_is_refreshed(api, connect, user, google, sql):

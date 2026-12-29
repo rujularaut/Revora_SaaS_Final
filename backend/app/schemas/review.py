@@ -1,9 +1,10 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, List, Literal, Optional
 from uuid import UUID
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.schemas.ids import RowId
+from app.schemas.text import Storable
 
 UserAction = Literal["Pending", "YES", "EDIT", "SKIP"]
 # "Approved"/"Editing"/"Edited" were added for the WhatsApp approval flow. Existing
@@ -20,20 +21,14 @@ WhatsAppAction = Literal["YES", "EDIT", "SKIP"]
 ManualSource = Literal["in_person", "phone", "email", "message", "feedback_form", "other"]
 
 
-def _storable(value: str) -> str:
-    if "\x00" in value:  # PostgreSQL cannot store it
-        raise ValueError("must not contain NUL characters")
-    return value
-
-
 class ManualReviewUpdate(BaseModel):
     """A review that the business itself received. All of it is replaced."""
     location_id: RowId
     reviewer_name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=2, max_length=255), AfterValidator(_storable)]
+        str, StringConstraints(strip_whitespace=True, min_length=2, max_length=255), Storable]
     rating: int = Field(ge=1, le=5)
     text: Annotated[
-        str, StringConstraints(strip_whitespace=True, max_length=5000), AfterValidator(_storable)] = ""
+        str, StringConstraints(strip_whitespace=True, max_length=5000), Storable] = ""
     review_date: Optional[date] = None  # None: not known; the day it was added is shown
     source: ManualSource
     not_from_google: Literal[True]  # The customer has to confirm it
@@ -72,7 +67,8 @@ class ReviewCreate(ReviewBase):
 
 class ReviewActionUpdate(BaseModel):
     action: Literal["YES", "EDIT", "SKIP"]
-    reply_text: Optional[str] = Field(default=None, max_length=5000)
+    #: app/routers/reviews.py also applies Google's limit, which counts bytes.
+    reply_text: Optional[Annotated[str, Storable]] = Field(default=None, max_length=5000)
 
 
 class AlertDelivery(BaseModel):

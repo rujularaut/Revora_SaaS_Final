@@ -1,11 +1,23 @@
+import asyncio
 import logging
 from typing import Optional, Dict, Any
-import urllib.request
-import json
+
+import httpx
+
+from app.core.ai_output import (
+    BlockedOutput, MalformedOutput, TruncatedOutput, checked_reply, english_suits, with_retry,
+)
 from app.core.config import settings
 from app.core import gemini_client
 
 logger = logging.getLogger(__name__)
+
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODEL = "gpt-4o-mini"
+#: For all attempts together.
+OPENAI_TIMEOUT_SECONDS = 10
+#: 60 words need several times more tokens in Hindi than in English.
+OPENAI_MAX_TOKENS = 600
 
 
 def _get_fallback_reply(
@@ -53,6 +65,75 @@ def _get_fallback_reply(
     return templates.get(tone, templates["Professional"])
 
 
+def longest_generation_seconds() -> int:
+    """Both providers, each with its own time for all attempts."""
+    return gemini_client.timeout_seconds() + OPENAI_TIMEOUT_SECONDS
+
+
+def _build_client() -> httpx.AsyncClient:
+    """Create the async HTTP client used for OpenAI calls (overridable in tests)."""
+    return httpx.AsyncClient(timeout=OPENAI_TIMEOUT_SECONDS)
+
+
+def _openai_text(data: Any) -> str:
+    """The complete answer in a chat completion."""
+    try:
+        choice = data["choices"][0]
+        reason, message = choice["finish_reason"], choice["message"]
+        refused, text = message.get("refusal"), message.get("content")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise MalformedOutput("OpenAI returned an unexpected response.") from None
+    if refused or reason == "content_filter":
+        raise BlockedOutput("OpenAI refused to answer.")
+    if reason != "stop":
+        raise TruncatedOutput("OpenAI did not finish its answer.")
+    return text
+
+
+async def _openai_reply(
+    review_text: str, rating: int, customer_name: str, tone: str, business_name: str,
+    custom_instructions: Optional[str], language_preference: Optional[str],
+) -> str:
+    payload = {
+        "model": OPENAI_MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Answer with the text of the reply only.\n"
+                + gemini_client.reply_rules(tone, custom_instructions, language_preference),
+            },
+            {
+                "role": "user",
+                "content": gemini_client.review_data(
+                    review_text, rating, business_name=business_name, customer_name=customer_name or "Valued Customer"),
+            },
+        ],
+        "max_tokens": OPENAI_MAX_TOKENS,
+        "temperature": 0.7,
+    }
+
+    async def attempt() -> str:
+        # Loading the certificates takes long enough to hold up other requests.
+        async with await asyncio.to_thread(_build_client) as client:
+            response = await client.post(
+                OPENAI_URL, json=payload, headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"})
+        response.raise_for_status()
+        try:
+            data = response.json()
+        except ValueError:
+            raise MalformedOutput("OpenAI returned no JSON.") from None
+        return checked_reply(
+            _openai_text(data),
+            review_text=review_text or "",
+            customer_name=customer_name or "",
+            business_name=business_name or "",
+            custom_instructions=custom_instructions,
+            language=language_preference,
+        )
+
+    return await with_retry(attempt, OPENAI_TIMEOUT_SECONDS)
+
+
 async def generate_ai_reply(
     review_text: str,
     rating: int,
@@ -69,6 +150,9 @@ async def generate_ai_reply(
 
     `status` says what the text is: "generated" by an AI, or "fallback" for a fixed template. With
     `template_fallback=False`, as for reviews, there is no template: "failed" and an empty reply.
+    The templates are in English. Where that is not the language asked for, there is none either:
+    "unavailable" and an empty reply.
+    Only complete and valid replies count as generated: see app/core/ai_output.py.
     """
     tone = gemini_client.normalize_tone(tone)
     try:
@@ -95,55 +179,23 @@ async def generate_ai_reply(
     # 2. OpenAI API
     if allow_provider_fallback and settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
         try:
-            logger.info("OPENAI_API_KEY detected. Executing live OpenAI completion request.")
-            language = (language_preference or "Auto-detect").strip()
-            language_rule = (
-                f" Write in {language}."
-                if language and language.casefold() != "auto-detect"
-                else " Match the review's language."
-            )
-            payload = {
-                "model": "gpt-4o-mini",
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": f"You are a customer relationship manager for {business_name}. Draft a short, concise, and helpful reply to the review below in a {tone} tone. Max 60 words.{language_rule} Additional instructions: {custom_instructions or 'None'}"
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Customer Name: {customer_name}\nRating: {rating}/5 stars\nReview Text: {review_text}"
-                    }
-                ],
-                "max_tokens": 100,
-                "temperature": 0.7
+            reply = await _openai_reply(
+                review_text, rating, customer_name, tone, business_name, custom_instructions, language_preference)
+            return {
+                "reply": reply,
+                "engine": "live_openai",
+                "model": OPENAI_MODEL,
+                "tone": tone,
+                "status": "generated",
+                "usage": {},
             }
-            req = urllib.request.Request(
-                "https://api.openai.com/v1/chat/completions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {settings.OPENAI_API_KEY}"
-                },
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=10) as response:
-                res_data = json.loads(response.read().decode("utf-8"))
-                generated_text = res_data["choices"][0]["message"]["content"].strip()
-                if not generated_text:
-                    raise ValueError("empty reply")
-                return {
-                    "reply": generated_text,
-                    "engine": "live_openai",
-                    "model": "gpt-4o-mini",
-                    "tone": tone,
-                    "status": "generated",
-                    "usage": {},
-                }
         except Exception as err:
             logger.warning("OpenAI request failed (%s).", type(err).__name__)
     
     if not template_fallback:
         return {"reply": "", "engine": None, "model": None, "tone": tone, "status": "failed", "usage": {}}
+    if not english_suits(review_text, language_preference):
+        return {"reply": "", "engine": None, "model": None, "tone": tone, "status": "unavailable", "usage": {}}
     # Fallback when key is missing or call fails
     fallback = _get_fallback_reply(
         review_text=review_text,

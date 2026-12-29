@@ -10,6 +10,10 @@ export const MANUAL_SOURCES: Record<ManualSource, string> = {
 };
 
 /** One wording for where a review is from, on every page. */
+/** Google's limit for a reply, which the server applies. It counts UTF-8 bytes, not characters. */
+export const MAX_REPLY_BYTES = 4096;
+export const replyBytes = (text: string) => new TextEncoder().encode(text.trim()).length;
+
 export const sourceLabel = (review: ReviewResponse) => (review.from_google ? "Google" : "Added manually");
 
 const ENGINES: Record<string, string> = { gemini: "Gemini", live_openai: "OpenAI" };

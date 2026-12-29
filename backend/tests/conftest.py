@@ -56,10 +56,20 @@ async def _admin_sql(sql: str) -> None:
         await connection.close()
 
 
+#: The started test client, while there is one.
+_running = []
+
+
 def alembic(*args: str) -> None:
+    """Migrate the test database. Alembic runs in a process of its own, so the app does not notice:
+    its open connections would keep prepared statements with the columns of the old schema, and
+    PostgreSQL refuses those. Therefore the app gets new connections, as after a real deployment."""
     result = subprocess.run(
         [sys.executable, "-m", "alembic", *args], cwd=BACKEND, capture_output=True, text=True
     )
+    for test_client in _running:
+        from app.core.database import engine
+        test_client.portal.call(engine.dispose)
     assert result.returncode == 0, result.stderr[-2000:]
 
 
@@ -74,7 +84,11 @@ def client():
         with TestClient(app) as test_client:
             # Not a browser: every request says itself whose session it uses.
             test_client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
-            yield test_client
+            _running.append(test_client)
+            try:
+                yield test_client
+            finally:
+                _running.clear()
     finally:
         asyncio.run(_admin_sql(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)'))
 
@@ -137,11 +151,11 @@ class FakeGemini:
     def __init__(self):
         self.prompts, self.fail, self.text = [], False, "AI draft {}"
 
-    async def generate(self, prompt, output_type):
+    async def generate(self, prompt, output_type, system):
         from app.core import gemini_client
         if output_type is not gemini_client._ReplyOutput:
             raise gemini_client.GeminiNotConfiguredError("not simulated")
-        self.prompts.append(prompt)
+        self.prompts.append(f"{system}\n{prompt}")
         if self.fail:
             raise gemini_client.GeminiError("simulated failure")
         return output_type(reply=self.text.format(len(self.prompts))), {}

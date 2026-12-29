@@ -672,11 +672,14 @@ def test_ai_requests_are_limited_together(api, linked, add_manual, ai, sql):  # 
     sql("UPDATE rate_limit_counters SET count = 60 WHERE count = 2")
     asked = len(ai)
     location = sql("SELECT min(location_id) l FROM reviews")[0]["l"]
-    for path, body in (("/settings/ai/preview", preview), (f"/reviews/{review_id}/regenerate-ai", None),
-                       ("/reviews", {"location_id": location, "reviewer_name": "Somebody", "source": "in_person", "not_from_google": True, "rating": 5})):
+    for path, body in (("/settings/ai/preview", preview), (f"/reviews/{review_id}/regenerate-ai", None)):
         response = api("POST", path, linked, json=body)
         assert response.status_code == 429 and int(response.headers["Retry-After"]) > 0
-    assert len(ai) == asked and len(sql("SELECT 1 FROM reviews")) == 1
+    # The customer's own review is saved all the same, without asking the AI.
+    response = api("POST", "/reviews", linked, json={
+        "location_id": location, "reviewer_name": "Somebody", "source": "in_person", "not_from_google": True, "rating": 5})
+    assert (response.status_code, response.json()["ai_status"], response.json()["ai_draft"]) == (201, "failed", "")
+    assert len(ai) == asked and len(sql("SELECT 1 FROM reviews")) == 2
 
 
 def test_ai_limits_are_per_business(api, make_user, ai, sql):
@@ -749,7 +752,12 @@ def test_validation_errors_do_not_repeat_what_was_sent(api, make_user):
 
 
 def test_database_errors_do_not_quote_the_row(api, linked, sql, caplog):  # noqa: F811
-    response = api("POST", "/support/tickets", linked, json={"subject": "Private Person", "description": f"{SECRET_TEXT}\x00"})
+    # PostgreSQL answers a broken rule with the whole row.
+    sql("ALTER TABLE support_tickets ADD CONSTRAINT ck_test_only CHECK (subject <> 'Private Person')")
+    try:
+        response = api("POST", "/support/tickets", linked, json={"subject": "Private Person", "description": SECRET_TEXT})
+    finally:
+        sql("ALTER TABLE support_tickets DROP CONSTRAINT ck_test_only")
     assert (response.status_code, response.json()["code"]) == (500, "INTERNAL_ERROR")
     for private in (SECRET_TEXT, "Private Person"):
         assert private not in response.text and private not in caplog.text
@@ -776,7 +784,7 @@ def test_failed_ai_and_payment_calls_log_no_content(client, monkeypatch, caplog,
     def refuse(*_, **__):
         raise RuntimeError(f"{SECRET_TEXT} key=abc")
     monkeypatch.setattr(gemini_client, "generate_reply", fail)
-    monkeypatch.setattr(ai.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(ai, "_build_client", refuse)
     monkeypatch.setattr(razorpay_client, "get_razorpay_client", refuse)
     setting(OPENAI_API_KEY="sk-test", RAZORPAY_KEY_ID="rzp_test_x", RAZORPAY_KEY_SECRET="x")
     caplog.set_level(logging.DEBUG)

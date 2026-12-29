@@ -111,7 +111,8 @@ def _recent_activity(reviews: List[Review], location_names: Dict[int, str], now:
 
 @router.get("/overview")
 async def get_analytics_overview(
-    days: Optional[int] = Query(default=None, description="Filter metrics by last N days (7, 30, 90, 365)"),
+    days: Optional[int] = Query(
+        default=None, ge=0, le=3650, description="Filter metrics by last N days (7, 30, 90, 365); 0: all time"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

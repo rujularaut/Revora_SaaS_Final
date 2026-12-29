@@ -1,14 +1,20 @@
-from pydantic import BaseModel, Field
-from typing import Optional
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Literal, Optional, get_args
+
+from app.schemas.text import Storable
+
+AutoReplyMode = Literal["Safe", "Auto"]
+AUTO_REPLY_MODES = get_args(AutoReplyMode)
+LocationName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255), Storable]
 
 
 class LocationBase(BaseModel):
-    name: str = Field(max_length=255)
-    address: str = Field(max_length=500)
-    city: str = Field(max_length=100)
-    country: Optional[str] = Field(default="India", max_length=100)
-    auto_reply_mode: Optional[str] = Field(default="Safe", max_length=50)
-    whatsapp: Optional[str] = Field(default=None, max_length=50)
+    name: LocationName
+    address: Annotated[str, Storable] = Field(max_length=500)
+    city: Annotated[str, Storable] = Field(max_length=100)
+    country: Optional[Annotated[str, Storable]] = Field(default="India", max_length=100)
+    auto_reply_mode: Optional[AutoReplyMode] = "Safe"
+    whatsapp: Optional[Annotated[str, Storable]] = Field(default=None, max_length=50)
 
 
 class LocationCreate(LocationBase):
@@ -16,12 +22,13 @@ class LocationCreate(LocationBase):
 
 
 class LocationUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=255)
-    address: Optional[str] = Field(default=None, max_length=500)
-    city: Optional[str] = Field(default=None, max_length=100)
-    country: Optional[str] = Field(default=None, max_length=100)
+    name: Optional[LocationName] = None
+    address: Optional[Annotated[str, Storable]] = Field(default=None, max_length=500)
+    city: Optional[Annotated[str, Storable]] = Field(default=None, max_length=100)
+    country: Optional[Annotated[str, Storable]] = Field(default=None, max_length=100)
+    # One of AUTO_REPLY_MODES, or an older value that the location already has: the form sends it back.
     auto_reply_mode: Optional[str] = Field(default=None, max_length=50)
-    whatsapp: Optional[str] = Field(default=None, max_length=50)
+    whatsapp: Optional[Annotated[str, Storable]] = Field(default=None, max_length=50)
 
 
 class LocationResponse(BaseModel):

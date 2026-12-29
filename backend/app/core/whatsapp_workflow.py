@@ -25,7 +25,7 @@ from sqlalchemy import desc, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.review_decisions import AlreadyPublished, NoReplyText, decide, start_edit
+from app.core.review_decisions import MAX_REPLY_BYTES, AlreadyPublished, NoReplyText, ReplyTooLong, decide, start_edit
 from app.core.subscription import access_problem
 from app.models.business import Business
 from app.models.review import Review
@@ -313,6 +313,19 @@ async def handle_incoming_message(db: AsyncSession, incoming: Dict[str, Any]) ->
             alert_id=alert.id,
             reason="no_reply_text",
             reply_text="There is no reply to approve yet. Choose EDIT to write one.",
+        )
+    except ReplyTooLong:
+        # The alert stays as it is, so the next message or button can still answer it.
+        return InboundOutcome(
+            kind=kind,
+            review_id=review.id,
+            alert_id=alert.id,
+            reason="reply_too_long",
+            reply_text=(
+                f"That reply is too long, so nothing was saved. Google allows {MAX_REPLY_BYTES} bytes; emoji and "
+                "non-English letters count as several. "
+                + ("Please send a shorter one." if kind == KIND_TEXT else "Choose EDIT to write a shorter one.")
+            ),
         )
 
 

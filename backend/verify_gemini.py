@@ -48,7 +48,7 @@ class FakeModels:
         self.configs.append(config.kwargs)
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.2)
         if config.kwargs["response_schema"].__name__ == "_ReplyOutput":
             parsed = {"reply": "Thank you for sharing your feedback."}
         else:
@@ -56,6 +56,7 @@ class FakeModels:
         self.in_flight -= 1
         return SimpleNamespace(
             parsed=parsed,
+            candidates=[SimpleNamespace(finish_reason="STOP")],
             usage_metadata=SimpleNamespace(
                 prompt_token_count=12,
                 candidates_token_count=8,

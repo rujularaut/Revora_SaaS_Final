@@ -198,6 +198,26 @@ describe("Reviews", () => {
     await waitFor(() => expect(requests.find((r) => r.method === "PUT")?.body).toEqual({ action: "EDIT", reply_text: "Mine" }));
   });
 
+  it.each([["a", 1], ["é", 2], ["न", 3], ["🙏", 4]])("limits the bytes of a reply, not its characters: %s", async (letter, size) => {
+    serve({ "/reviews": inbox([review(1)]), "PUT /reviews/1/action": review(1), "/locations": [] });
+    show(<Reviews />);
+    fireEvent.click((await rows())[0]);
+    const editor = await screen.findByPlaceholderText("Write a reply...");
+    const approve = screen.getByRole("button", { name: "Approve reply" });
+    const exact = letter.repeat(Math.floor(4096 / size)) + "a".repeat(4096 % size);
+
+    fireEvent.change(editor, { target: { value: `${exact}a` } });
+    expect(editor).toHaveValue(`${exact}a`); // Nothing is cut off
+    expect(approve).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("4,097 of 4,096 bytes");
+    expect(screen.getByRole("button", { name: "Skip" })).toBeEnabled();
+
+    fireEvent.change(editor, { target: { value: ` ${exact}\n` } }); // Sent without the spaces around it
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(approve);
+    await waitFor(() => expect(requests.find((r) => r.method === "PUT")?.body).toEqual({ action: "EDIT", reply_text: exact }));
+  });
+
   it("shows no success when the server refuses", async () => {
     serve({ "/reviews": inbox([review(1)]), "PUT /reviews/1/action": FAIL, "/locations": [] });
     show(<Reviews />);
@@ -837,8 +857,22 @@ describe("Other pages", () => {
     await waitFor(() => expect(button).toBeEnabled());
     expect(requests.filter((r) => r.method === "POST")).toEqual([]);
     fireEvent.click(button);
-    expect(await screen.findByText("Standard template")).toBeInTheDocument();
+    expect(await screen.findByText("Standard template (English)")).toBeInTheDocument();
   });
+
+  it.each([["Hindi", "in Hindi"], ["Hinglish", "in Hinglish"], ["Auto-detect", "in the language of this review"]])(
+    "AI preview says that there is none for %s", async (language, named) => {
+      serve({
+        "/settings/ai": { language_preference: language },
+        "POST /settings/ai/preview": { generated_draft: "", ai_status: "unavailable" },
+      });
+      show(<AIReplies />);
+      const button = await screen.findByRole("button", { name: "Write a preview" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      expect(await screen.findByText(new RegExp(`No preview ${named} right now`))).toBeInTheDocument();
+      expect(text()).not.toMatch(/Standard template \(|AI draft \([A-Z]|\u201c/);
+    });
 
   it("AI preview shows an error instead of a made-up draft", async () => {
     serve({ "/settings/ai": {}, "POST /settings/ai/preview": FAIL });

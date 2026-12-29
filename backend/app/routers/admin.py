@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, select, func, desc, or_
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core import audit, coupons, disputes, payments
 from app.core.config import settings
@@ -478,8 +479,14 @@ async def create_plan(
     db: AsyncSession = Depends(get_db),
 ):
     async with audit.audited(db, current_user.id, "plan.create", "plan", plan_in.slug):
-        plan = Plan(**plan_in.model_dump())
-        db.add(plan)
+        # The unique index decides, so two requests at once cannot both pass a check.
+        plan_id = await db.scalar(
+            insert(Plan).values(**plan_in.model_dump())
+            .on_conflict_do_nothing(index_elements=[Plan.slug]).returning(Plan.id)
+        )
+        if plan_id is None:
+            raise HTTPException(status_code=409, detail="A plan with this slug already exists.")
+        plan = await db.get_one(Plan, plan_id)
     await db.refresh(plan)
     return plan
 

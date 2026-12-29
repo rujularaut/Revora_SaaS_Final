@@ -16,6 +16,8 @@ from app.models.review import Review
 from app.models.whatsapp_alert import ALERT_EXPIRED, OPEN_ALERT_STATES, WhatsAppReviewAlert
 
 Action = Literal["YES", "EDIT", "SKIP"]
+#: Google's limit for a reply. It counts UTF-8 bytes, not characters.
+MAX_REPLY_BYTES = 4096
 
 #: action -> (action_status, reply_status)
 _DECIDED = {"YES": ("APPROVED", "Approved"), "EDIT": ("EDITED", "Edited"), "SKIP": ("SKIPPED", "Skipped")}
@@ -27,6 +29,14 @@ class AlreadyPublished(Exception):
 
 class NoReplyText(Exception):
     """There is nothing to approve."""
+
+
+class ReplyTooLong(Exception):
+    """The text has more UTF-8 bytes than MAX_REPLY_BYTES."""
+
+
+def fits(text: str) -> bool:
+    return len(text.encode("utf-8")) <= MAX_REPLY_BYTES
 
 
 def is_final(review: Review) -> bool:
@@ -61,6 +71,8 @@ def decide(review: Review, action: Action, text: Optional[str] = None) -> bool:
         reply = text or (review.ai_draft or "").strip()
         if not reply:
             raise NoReplyText()
+        if not fits(reply):
+            raise ReplyTooLong()
         review.final_reply_text = reply
     review.user_action = action
     review.action_status, review.reply_status = _DECIDED[action]

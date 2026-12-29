@@ -4,6 +4,7 @@ from typing import Annotated, Optional
 from pydantic import AfterValidator
 
 from app.core.security import MAX_PASSWORD_BYTES
+from app.schemas.text import Storable
 
 
 def _fits_bcrypt(value: str) -> str:
@@ -16,13 +17,13 @@ NewPassword = Annotated[str, Field(min_length=8, max_length=128), AfterValidator
 
 
 class UserSignupBase(BaseModel):
-    full_name: str = Field(min_length=2, max_length=255)
+    full_name: Annotated[str, Storable] = Field(min_length=2, max_length=255)
     email: EmailStr
     password: NewPassword
     phone: str = Field(min_length=5, max_length=50)
-    country: Optional[str] = Field(default="India", max_length=100)
-    business_name: str = Field(min_length=2, max_length=255)
-    business_category: Optional[str] = Field(default="Restaurant", max_length=100)
+    country: Optional[Annotated[str, Storable]] = Field(default="India", max_length=100)
+    business_name: Annotated[str, Storable] = Field(min_length=2, max_length=255)
+    business_category: Optional[Annotated[str, Storable]] = Field(default="Restaurant", max_length=100)
 
     @field_validator("full_name", "business_name", "country", "business_category")
     @classmethod
@@ -61,11 +62,11 @@ class ChangePasswordRequest(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
-    full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    full_name: Optional[Annotated[str, Storable]] = Field(default=None, min_length=2, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     # Required when `phone` differs from the current number.
     phone_verification_token: Optional[str] = Field(default=None, max_length=100)
-    country: Optional[str] = Field(default=None, max_length=100)
+    country: Optional[Annotated[str, Storable]] = Field(default=None, max_length=100)
 
 
 class UserResponse(BaseModel):

@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings as config
 from app.core.database import get_db
@@ -18,18 +19,22 @@ from app.models.user import User
 from app.models.business import Business
 from app.models.settings import AISettings, WhatsAppSettings
 from app.schemas.settings import (
+    AI_LANGUAGES,
+    AI_MODES,
+    AI_TONES,
     AISettingsUpdate,
     AISettingsResponse,
     WhatsAppSettingsUpdate,
     WhatsAppSettingsResponse,
 )
+from app.schemas.text import Storable
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 
 class UpdateBusinessRequest(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
-    category: Optional[str] = Field(default=None, max_length=100)
+    name: Optional[Annotated[str, Storable]] = Field(default=None, min_length=2, max_length=255)
+    category: Optional[Annotated[str, Storable]] = Field(default=None, max_length=100)
     address: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     website: Optional[str] = Field(default=None, max_length=255)
@@ -40,7 +45,7 @@ class AIPreviewRequest(BaseModel):
     review_text: str = Field(max_length=5000, default="The ambience was great and the food was delicious! Service was slightly slow though.")
     reviewer_name: str = Field(default="Rahul Sharma", max_length=255)
     rating: int = Field(default=4, ge=1, le=5)
-    custom_instructions: Optional[str] = Field(default=None, max_length=2000)
+    custom_instructions: Optional[Annotated[str, Storable]] = Field(default=None, max_length=2000)
     language_preference: Optional[str] = Field(default="Auto-detect", max_length=50)
 
 
@@ -49,6 +54,31 @@ class WhatsAppTestRequest(BaseModel):
     sample_text: Optional[str] = Field(
         default="Hello! This is a test alert from TickReply for your Google Reviews.", max_length=4000
     )
+
+
+async def _own_ai_settings(db: AsyncSession, business_id: int) -> AISettings:
+    """Created with the defaults of the model when first needed. Of several requests at once one
+    creates them, and the others wait for that one and use its row."""
+    stmt = select(AISettings).where(AISettings.business_id == business_id)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        await db.execute(
+            insert(AISettings).values(business_id=business_id)
+            .on_conflict_do_nothing(index_elements=[AISettings.business_id])
+        )
+        await db.commit()
+        row = (await db.execute(stmt)).scalar_one()
+    return row
+
+
+def _choice(value: str, allowed: Tuple[str, ...], stored: Optional[str]) -> str:
+    """One of `allowed`, written as there, or what is stored already: the page sends that back."""
+    for option in allowed:
+        if option.casefold() == value.strip().casefold():
+            return option
+    if value == stored:
+        return value
+    raise coded_error(422, "INVALID_AI_SETTING", f"Choose one of these: {', '.join(allowed)}.")
 
 
 @router.get("/ai", response_model=AISettingsResponse)
@@ -63,23 +93,7 @@ async def get_ai_settings(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(AISettings).where(AISettings.business_id == business.id)
-    result = await db.execute(stmt)
-    settings = result.scalar_one_or_none()
-
-    if not settings:
-        settings = AISettings(
-            business_id=business.id,
-            default_tone="Warm",
-            custom_instructions="Always thank customers warmly, keep replies short, and mention our business name.",
-            language_preference="Auto-detect",
-            automation_mode="Safe",
-        )
-        db.add(settings)
-        await db.commit()
-        await db.refresh(settings)
-
-    return settings
+    return await _own_ai_settings(db, business.id)
 
 
 @router.put("/ai", response_model=AISettingsResponse)
@@ -95,22 +109,16 @@ async def update_ai_settings(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(AISettings).where(AISettings.business_id == business.id)
-    result = await db.execute(stmt)
-    settings = result.scalar_one_or_none()
-
-    if not settings:
-        settings = AISettings(business_id=business.id)
-        db.add(settings)
+    settings = await _own_ai_settings(db, business.id)
 
     if req.default_tone is not None:
-        settings.default_tone = req.default_tone
+        settings.default_tone = _choice(req.default_tone, AI_TONES, settings.default_tone)
     if req.custom_instructions is not None:
         settings.custom_instructions = req.custom_instructions
     if req.language_preference is not None:
-        settings.language_preference = req.language_preference
+        settings.language_preference = _choice(req.language_preference, AI_LANGUAGES, settings.language_preference)
     if req.automation_mode is not None:
-        settings.automation_mode = req.automation_mode
+        settings.automation_mode = _choice(req.automation_mode, AI_MODES, settings.automation_mode)
 
     await db.commit()
     await db.refresh(settings)
@@ -121,6 +129,7 @@ async def update_ai_settings(
 async def preview_ai_generation(
     req: AIPreviewRequest,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Generate a dynamic AI reply preview based on current tone settings and sample review.
@@ -128,25 +137,47 @@ async def preview_ai_generation(
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
+    stored = (await db.execute(select(AISettings).where(AISettings.business_id == business.id))).scalar_one_or_none()
+    tone = _choice(req.tone, AI_TONES, stored and stored.default_tone)
+    language = req.language_preference and _choice(
+        req.language_preference, AI_LANGUAGES, stored and stored.language_preference)
+    await db.commit()  # Hold no transaction while the limiter and the AI answer
     await enforce_ai(business.id)
     biz_name = business.name
     result = await generate_ai_reply(
         review_text=req.review_text,
         rating=req.rating,
         customer_name=req.reviewer_name,
-        tone=req.tone,
+        tone=tone,
         business_name=biz_name,
         custom_instructions=req.custom_instructions,
-        language_preference=req.language_preference,
+        language_preference=language,
     )
 
     return {
         "reviewer_name": req.reviewer_name,
-        "tone": req.tone,
+        "tone": tone,
         "generated_draft": result["reply"],
-        # "fallback": AI was not available, and this is a standard template.
+        # "fallback": AI was not available, and this is a standard template in English.
+        # "unavailable": AI was not available, and English is not the language asked for, so there is no text.
         "ai_status": result.get("status"),
     }
+
+
+async def _own_whatsapp_settings(db: AsyncSession, business_id: int, phone: Optional[str] = None) -> WhatsAppSettings:
+    """As _own_ai_settings, but the caller commits: a refused change must not leave a row behind.
+    `phone` is the number of a new row."""
+    stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business_id)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        # The same time twice: a later updated_at means that the customer saved the settings.
+        now = datetime.now(timezone.utc)
+        await db.execute(
+            insert(WhatsAppSettings).values(business_id=business_id, phone_number=phone, created_at=now, updated_at=now)
+            .on_conflict_do_nothing(index_elements=[WhatsAppSettings.business_id])
+        )
+        row = (await db.execute(stmt)).scalar_one()
+    return row
 
 
 def _whatsapp_response(row: WhatsAppSettings) -> WhatsAppSettingsResponse:
@@ -167,21 +198,8 @@ async def get_whatsapp_settings(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
-    result = await db.execute(stmt)
-    settings = result.scalar_one_or_none()
-
-    if not settings:
-        settings = WhatsAppSettings(
-            business_id=business.id,
-            phone_number=current_user.phone,
-            channel="WhatsApp",
-            frequency="Instant",
-        )
-        db.add(settings)
-        await db.commit()
-        await db.refresh(settings)
-
+    settings = await _own_whatsapp_settings(db, business.id, current_user.phone)
+    await db.commit()
     return _whatsapp_response(settings)
 
 
@@ -198,13 +216,7 @@ async def update_whatsapp_settings(
     if not business:
         raise HTTPException(status_code=400, detail="No business associated with this user.")
 
-    stmt = select(WhatsAppSettings).where(WhatsAppSettings.business_id == business.id)
-    result = await db.execute(stmt)
-    settings = result.scalar_one_or_none()
-
-    if not settings:
-        settings = WhatsAppSettings(business_id=business.id)
-        db.add(settings)
+    settings = await _own_whatsapp_settings(db, business.id)
 
     if req.phone_number is not None:
         # Whoever holds this phone can approve replies, and alerts of two businesses on one

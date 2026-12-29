@@ -7,14 +7,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, func, not_, or_, select
 
-from app.core import manual_reviews, whatsapp_outbox
+from app.core import ai_lease, manual_reviews, whatsapp_outbox
 from app.core.database import get_db
 from app.core.exceptions import coded_error
 from app.core.review_metrics import sentiment_label
 from app.core.ai import analyze_review_sentiment, generate_ai_reply
+from app.core.gemini_client import sentiment_from_rating
 from app.core.config import settings
 from app.core.rate_limit import enforce_ai
-from app.core.review_decisions import AlreadyPublished, NoReplyText, close_alerts, decide
+from app.core.review_decisions import (
+    MAX_REPLY_BYTES, AlreadyPublished, NoReplyText, ReplyTooLong, close_alerts, decide, fits,
+)
 from app.core.subscription import (
     Entitlement, count_reviews, lock_business, locations_in_plan, require_location, require_room_for_review,
 )
@@ -209,9 +212,11 @@ async def create_review(
 ):
     """
     Add a review that the business received itself, with a drafted reply. Reviews from Google
-    never come this way: see app/core/manual_reviews.py. If the AI cannot write the draft, the review
-    is saved without one and `ai_status` is "failed"; regenerate-ai tries again. The answer does not wait for the
-    WhatsApp alert; `whatsapp_alert` of the review shows later what became of it.
+    never come this way: see app/core/manual_reviews.py. If the AI cannot write the draft, or the
+    business has used up its AI requests for now, the review is saved without one and `ai_status` is
+    "failed"; regenerate-ai tries again. Requests with the same `request_id` are the same review: all
+    get the one that is saved, and the AI is asked once. The answer does not wait for the WhatsApp alert;
+    `whatsapp_alert` of the review shows later what became of it.
     """
     manual_reviews.refuse_google_content(req)
     location = await manual_reviews.own_location(db, business.id, req.location_id)
@@ -223,49 +228,74 @@ async def create_review(
 
     await db.commit()  # Hold no transaction while the limiter and the AI answer
     await manual_reviews.limit_changes(business.id)
-    await enforce_ai(business.id)
+    # The same review may be on its way twice, in any worker. Only one of the requests asks the AI.
+    lease = ai_lease.new_review_key(business.id, req.request_id) if req.request_id else None
+    holder = await ai_lease.acquire(lease) if lease else None
+    try:
+        if lease and (repeated := await manual_reviews.saved_before(db, business.id, req)):
+            return map_review_to_response(repeated)
+        await db.commit()
+        # Without the AI: the review itself must not be lost.
+        ai_result, sentiment_result = {"reply": "", "status": "failed"}, sentiment_from_rating(req.rating)
+        # If the other request failed after all, it may have asked the AI already. Do not ask again.
+        may_ask = lease is None or holder is not None
+        if may_ask:
+            try:
+                await enforce_ai(business.id)
+            except HTTPException as err:
+                if err.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                    raise
+                may_ask = False  # The limit is for the AI, not for the customer's own data.
+        if may_ask:
+            # Reply and sentiment calls are independent; each facade has its own fallback.
+            ai_result, sentiment_result = await asyncio.gather(
+                generate_ai_reply(
+                    review_text=req.text,
+                    rating=req.rating,
+                    customer_name=req.reviewer_name,
+                    business_name=business.name,
+                    template_fallback=False,
+                    **ai_settings,
+                ),
+                analyze_review_sentiment(review_text=req.text, rating=req.rating),
+            )
 
-    # Reply and sentiment calls are independent; each facade has its own fallback.
-    ai_result, sentiment_result = await asyncio.gather(
-        generate_ai_reply(
-            review_text=req.text,
-            rating=req.rating,
-            customer_name=req.reviewer_name,
-            business_name=business.name,
-            template_fallback=False,
-            **ai_settings,
-        ),
-        analyze_review_sentiment(review_text=req.text, rating=req.rating),
-    )
+        ai_result = _only_generated(ai_result)
 
-    # Again and locked: others may have been added while the AI was writing.
-    await lock_business(db, business.id)
-    if repeated := await manual_reviews.saved_before(db, business.id, req):
-        return map_review_to_response(repeated)
-    location = await manual_reviews.own_location(db, business.id, req.location_id, lock=True)
-    await require_room_for_review(db, entitlement, business.id)
+        # Again and locked: others may have been added while the AI was writing.
+        await lock_business(db, business.id)
+        if repeated := await manual_reviews.saved_before(db, business.id, req):
+            return map_review_to_response(repeated)
+        location = await manual_reviews.own_location(db, business.id, req.location_id, lock=True)
+        await require_room_for_review(db, entitlement, business.id)
 
-    # "Auto" records a LOCAL approval of the draft, exactly as a manual YES does. Nothing is
-    # published, and the review must never claim that it was. Without a draft there is nothing to approve.
-    auto_reply = location.auto_reply_mode == "Auto" and req.rating >= 4 and bool(ai_result["reply"])
-    review = manual_reviews.new_review(
-        req,
-        business.id,
-        sentiment=sentiment_result.sentiment,
-        sentiment_source=sentiment_result.source,
-        sentiment_score=sentiment_result.score,
-        sentiment_confidence=sentiment_result.confidence,
-        user_action="YES" if auto_reply else "Pending",
-        reply_status="Approved" if auto_reply else "Waiting",
-        action_status="APPROVED" if auto_reply else "WAITING",
-        google_posting_status="NOT_CONNECTED",
-        final_reply_text=ai_result["reply"] if auto_reply else None,
-        **_draft_values(ai_result),
-    )
-    alert = await whatsapp_outbox.queue_alert(db, review)
-    db.add(review)
-    await count_reviews(db, business.id, 1)
-    await db.commit()
+        # "Auto" records a LOCAL approval of the draft, exactly as a manual YES does. Nothing is
+        # published, and the review must never claim that it was. Without a draft there is nothing to approve.
+        auto_reply = (
+            location.auto_reply_mode == "Auto" and req.rating >= 4 and bool(ai_result["reply"])
+            and fits(ai_result["reply"])
+        )
+        review = manual_reviews.new_review(
+            req,
+            business.id,
+            sentiment=sentiment_result.sentiment,
+            sentiment_source=sentiment_result.source,
+            sentiment_score=sentiment_result.score,
+            sentiment_confidence=sentiment_result.confidence,
+            user_action="YES" if auto_reply else "Pending",
+            reply_status="Approved" if auto_reply else "Waiting",
+            action_status="APPROVED" if auto_reply else "WAITING",
+            google_posting_status="NOT_CONNECTED",
+            final_reply_text=ai_result["reply"] if auto_reply else None,
+            **_draft_values(ai_result),
+        )
+        alert = await whatsapp_outbox.queue_alert(db, review)
+        db.add(review)
+        await count_reviews(db, business.id, 1)
+        await db.commit()
+    finally:
+        if holder is not None:
+            await ai_lease.release(lease, holder)
     if alert is not None:
         background.add_task(whatsapp_outbox.deliver, alert.id)
 
@@ -282,6 +312,11 @@ async def _ai_settings(db: AsyncSession, business_id: int) -> Dict[str, Optional
         "custom_instructions": row.custom_instructions if row else None,
         "language_preference": row.language_preference if row else "Auto-detect",
     }
+
+
+def _only_generated(ai_result: Dict[str, Any]) -> Dict[str, Any]:
+    """A draft is what an AI wrote for this review, never a standard text."""
+    return ai_result if ai_result["status"] == "generated" else {"reply": "", "status": "failed"}
 
 
 def _draft_values(ai_result: Dict[str, Any]) -> Dict[str, Any]:
@@ -379,6 +414,11 @@ async def perform_review_action(
         changed = decide(review, req.action, req.reply_text)
     except NoReplyText:
         raise HTTPException(status_code=400, detail="Write a reply first. This review has no draft to approve.")
+    except ReplyTooLong:
+        raise coded_error(
+            422, "REPLY_TOO_LONG",
+            f"This reply is too long. Google allows {MAX_REPLY_BYTES} bytes; emoji and non-English letters count as several.",
+        )
     except AlreadyPublished:
         raise HTTPException(
             status_code=409,
@@ -422,7 +462,7 @@ async def perform_bulk_review_action(
     res = await db.execute(stmt)
 
     changed: List[int] = []
-    unchanged = without_draft = already_published = paused = 0
+    unchanged = without_draft = too_long = already_published = paused = 0
     in_plan = await locations_in_plan(db, business.id, entitlement)
     for review in res.scalars().all():
         if review.location_id not in in_plan:
@@ -436,6 +476,8 @@ async def perform_bulk_review_action(
                 unchanged += 1
         except NoReplyText:
             without_draft += 1
+        except ReplyTooLong:
+            too_long += 1
         except AlreadyPublished:
             already_published += 1
     await close_alerts(db, changed)
@@ -450,6 +492,8 @@ async def perform_bulk_review_action(
     )
     if without_draft:
         message += f" {without_draft} not approved: no reply has been written yet."
+    if too_long:
+        message += f" {too_long} not approved: the reply is too long for Google. Shorten it first."
     if already_published:
         message += f" {already_published} not changed: the reply was already sent to Google."
     if paused:
@@ -461,6 +505,7 @@ async def perform_bulk_review_action(
         "updated": count,
         "unchanged": unchanged,
         "without_draft": without_draft,
+        "too_long": too_long,
         "already_published": already_published,
         "paused": paused,
     }
@@ -484,7 +529,8 @@ async def regenerate_ai_reply(
 ):
     """
     Generate an alternate AI reply for a specific review based on AI voice settings. If that fails,
-    the review stays as it is. Of two requests at once, the first draft that is saved counts for both.
+    the review stays as it is. Of several requests at once only one asks the AI, and its draft or
+    failure counts for all of them.
     """
     business = current_user.businesses[0] if current_user.businesses else None
     if not business:
@@ -519,32 +565,51 @@ async def regenerate_ai_reply(
     ai_settings = await _ai_settings(db, business.id)
     before, draft_before = _basis_of_draft(review), _draft_of(review)
     await db.commit()  # Hold no transaction while the limiter and the AI answer
-    await enforce_ai(business.id)
 
-    ai_result = await generate_ai_reply(
-        review_text=review.text or "",
-        rating=review.rating,
-        customer_name="" if is_google_review else review.reviewer_name,
-        business_name=business.name,
-        template_fallback=False,
-        allow_provider_fallback=not is_google_review,
-        **ai_settings,
-    )
-    if not ai_result["reply"]:
-        raise coded_error(
-            503, "AI_UNAVAILABLE", "AI could not write a reply right now. Your review was not changed. Please try again.")
-    # Read again and locked: it may have been changed or deleted while the AI was writing.
-    review = (await db.execute(stmt.with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if review is None:
-        raise HTTPException(status_code=404, detail="Review not found")
-    if _basis_of_draft(review) != before:
-        raise coded_error(
-            409, "REVIEW_CHANGED", "This review was changed or decided while AI was writing, so the new draft was not saved.")
-    if _draft_of(review) != draft_before:
-        return map_review_to_response(review)
-    for name, value in _draft_values(ai_result).items():
-        setattr(review, name, value)
-    await db.commit()
+    async def read_again(statement) -> Review:
+        """It may have been changed or deleted since."""
+        now = (await db.execute(statement.execution_options(populate_existing=True))).scalar_one_or_none()
+        if now is None:
+            raise HTTPException(status_code=404, detail="Review not found")
+        if _basis_of_draft(now) != before:
+            raise coded_error(
+                409, "REVIEW_CHANGED", "This review was changed or decided while AI was writing, so the new draft was not saved.")
+        return now
+
+    unavailable = coded_error(
+        503, "AI_UNAVAILABLE", "AI could not write a reply right now. Your review was not changed. Please try again.")
+    lease = ai_lease.lease_key(review_id, before)
+    holder = await ai_lease.acquire(lease)
+    try:
+        # Another request may have saved a draft since this one began. That is the answer to both.
+        review = await read_again(stmt)
+        if _draft_of(review) != draft_before:
+            return map_review_to_response(review)
+        if holder is None:
+            raise unavailable
+        await db.commit()
+        await enforce_ai(business.id)
+
+        ai_result = _only_generated(await generate_ai_reply(
+            review_text=review.text or "",
+            rating=review.rating,
+            customer_name="" if is_google_review else review.reviewer_name,
+            business_name=business.name,
+            template_fallback=False,
+            allow_provider_fallback=not is_google_review,
+            **ai_settings,
+        ))
+        if not ai_result["reply"]:
+            raise unavailable
+        review = await read_again(stmt.with_for_update())
+        if _draft_of(review) != draft_before:
+            return map_review_to_response(review)
+        for name, value in _draft_values(ai_result).items():
+            setattr(review, name, value)
+        await db.commit()
+    finally:
+        if holder is not None:
+            await ai_lease.release(lease, holder)
 
     return map_review_to_response(review)
 

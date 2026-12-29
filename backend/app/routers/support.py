@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,15 +10,16 @@ from app.core.rate_limit import enforce
 from app.routers.auth import get_current_user
 from app.models.user import User
 from app.models.support import SupportTicket
+from app.schemas.text import Storable
 
 router = APIRouter(prefix="/support", tags=["Support"])
 
 
 class CreateTicketRequest(BaseModel):
-    subject: str = Field(min_length=3, max_length=255)
-    category: str = Field(default="Technical Support", max_length=100)
-    description: str = Field(min_length=5, max_length=5000)
-    priority: str = Field(default="Normal", max_length=50)
+    subject: Annotated[str, Storable] = Field(min_length=3, max_length=255)
+    category: Annotated[str, Storable] = Field(default="Technical Support", max_length=100)
+    description: Annotated[str, Storable] = Field(min_length=5, max_length=5000)
+    priority: Annotated[str, Storable] = Field(default="Normal", max_length=50)
 
 
 class TicketResponse(BaseModel):

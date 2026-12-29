@@ -23,7 +23,7 @@ def while_writing(client, monkeypatch):
     from app.core.database import engine
 
     def run(statement):
-        async def generate(prompt, output_type):
+        async def generate(prompt, output_type, system):
             async with engine.begin() as connection:
                 await connection.execute(text(statement))
             return output_type(reply="Late"), {}
@@ -62,7 +62,7 @@ def test_google_review_draft_does_not_fall_back_to_openai(gemini, monkeypatch):
     gemini.fail = True
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test")
     openai_calls = []
-    monkeypatch.setattr(ai.urllib.request, "urlopen", lambda *args, **kwargs: openai_calls.append(args))
+    monkeypatch.setattr(ai, "_build_client", lambda: openai_calls.append(1))
 
     result = asyncio.run(ai.generate_ai_reply(
         review_text="A generic test review",
@@ -144,6 +144,7 @@ class LocalGemini(BaseHTTPRequestHandler):
 def test_the_real_google_library_is_used_correctly(owner, add, gemini, setting, monkeypatch, status):  # noqa: F811
     """Everything as in production, except that the address is a server in this test."""
     from app.core import gemini_client
+    gemini_client._load_genai()  # Takes seconds the first time, which is not what the timeout below is about
     server = HTTPServer(("127.0.0.1", 0), LocalGemini)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(LocalGemini, "requests", [])

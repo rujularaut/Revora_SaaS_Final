@@ -17,7 +17,7 @@ import { ALERT_DELIVERY, deliveryNote } from "@/lib/alert-delivery";
 import { apiClient } from "@/lib/api";
 import type { ReviewResponse } from "@/lib/contracts";
 import { AT_GOOGLE, NOT_PUBLISHED, REPLY_STAGES } from "@/lib/reply-stage";
-import { MANUAL_SOURCES, draftLabel, sourceLabel } from "@/lib/reviews";
+import { MANUAL_SOURCES, MAX_REPLY_BYTES, draftLabel, replyBytes, sourceLabel } from "@/lib/reviews";
 
 const linkClass = "text-xs text-muted-foreground inline-flex items-center gap-1 disabled:opacity-50";
 
@@ -49,6 +49,8 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
   const [confirmDelete, setConfirmDelete] = useState(false);
   const stage = REPLY_STAGES[review.reply_stage];
   const noDraft = review.ai_status === "failed" && !review.ai_draft;
+  const bytes = replyBytes(draftText);
+  const tooLong = bytes > MAX_REPLY_BYTES;
 
   const run = async (kind: "decision" | "draft" | "delete", action: () => Promise<void>) => {
     setBusy(kind);
@@ -197,12 +199,17 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
               <textarea
                 id="reply"
                 rows={4}
-                maxLength={5000}
+                aria-invalid={tooLong}
+                aria-describedby="reply-length"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 placeholder="Write a reply..."
                 className="w-full p-3 rounded-2xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
               />
+              <p id="reply-length" role={tooLong ? "alert" : undefined} className={`text-xs ${tooLong ? "text-destructive" : "text-muted-foreground"}`}>
+                {bytes.toLocaleString("en")} of {MAX_REPLY_BYTES.toLocaleString("en")} bytes
+                {tooLong && ". This is too long for Google. Emoji and non-English letters count as several bytes."}
+              </p>
               {review.ai_draft && review.ai_status === "generated" && review.ai_generated_at && (
                 <p className="text-xs text-muted-foreground">
                   Written {new Date(review.ai_generated_at).toLocaleString()}
@@ -224,7 +231,7 @@ export function ReviewDetail({ review: opened, onClose, onChanged, onEdit }: Rev
               </button>
               <button
                 onClick={() => decide("APPROVE")}
-                disabled={busy !== null || !draftText.trim()}
+                disabled={busy !== null || !draftText.trim() || tooLong}
                 className="px-5 py-2 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
               >
                 {busy === "decision" ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
